@@ -227,6 +227,21 @@ public sealed class ChannelStudioService(
         return results;
     }
 
+    public async Task<IReadOnlyList<VideoItem>> GetRecentVideosAsync(int limit = 50, CancellationToken ct = default)
+    {
+        if (limit <= 0)
+        {
+            return Array.Empty<VideoItem>();
+        }
+
+        await using var db = await dbFactory.CreateDbContextAsync(ct);
+        return await db.VideoItems
+            .AsNoTracking()
+            .OrderBy(v => v.Title)
+            .Take(limit)
+            .ToListAsync(ct);
+    }
+
     public async Task<(bool Success, string? Error, int ScheduledCount)> SchedulePlaylistBlockAsync(
         Guid channelId,
         string ownerId,
@@ -234,6 +249,7 @@ public sealed class ChannelStudioService(
         int startSecondOfDay,
         DaysOfWeekMask daysMask,
         bool replaceOverlaps,
+        bool loopToFillDay = false,
         CancellationToken ct = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(ownerId);
@@ -281,9 +297,32 @@ public sealed class ChannelStudioService(
         var existingSlots = channel.Slots.ToList();
         var nextSortOrder = GetNextSortOrder(existingSlots);
 
+        IReadOnlyList<VideoItem> videosToSchedule = orderedVideos;
+        if (loopToFillDay)
+        {
+            var tiledVideos = new List<VideoItem>();
+            var cumulativeSeconds = 0;
+            var index = 0;
+
+            while (true)
+            {
+                var next = orderedVideos[index];
+                if (cumulativeSeconds + next.DurationSeconds > SecondsPerDay)
+                {
+                    break;
+                }
+
+                tiledVideos.Add(next);
+                cumulativeSeconds += next.DurationSeconds;
+                index = (index + 1) % orderedVideos.Count;
+            }
+
+            videosToSchedule = tiledVideos;
+        }
+
         var candidateSlots = scheduleEngine.BuildSequentialSlots(
             channelId,
-            orderedVideos,
+            videosToSchedule,
             startSecondOfDay,
             daysMask,
             nextSortOrder);
