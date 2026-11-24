@@ -13,8 +13,8 @@ TestResults/
 
 # Standalone Tailwind CLI & compiled CSS output
 .tools/
-wwwroot/css/app.css
-wwwroot/lib/bootstrap/
+**/wwwroot/css/app.css
+**/wwwroot/lib/bootstrap/
 
 # Parallel agent git worktrees
 .worktrees/
