@@ -8,6 +8,14 @@
     const signupPasswordSelector = 'input[data-password-rules="signup"]';
 
     document.addEventListener('click', (event) => {
+        const scrollButton = event.target?.closest?.('[data-scroll-target]');
+        if (scrollButton) {
+            const scrollTargetId = scrollButton.getAttribute('data-scroll-target');
+            const scrollEl = scrollTargetId ? document.getElementById(scrollTargetId) : null;
+            scrollEl?.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
+            return;
+        }
+
         const toggleButton = event.target?.closest?.('[data-password-toggle]');
         if (!toggleButton) {
             return;

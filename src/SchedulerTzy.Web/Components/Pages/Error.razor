@@ -1,0 +1,39 @@
+@page "/Error"
+@using System.Diagnostics
+
+<PageTitle>Broadcast Error · SchedulerTzy</PageTitle>
+
+<section class="mx-auto max-w-lg px-4 py-16 text-center">
+    <div class="overflow-hidden rounded-2xl border border-zinc-800 bg-zinc-900 shadow-2xl">
+        <div class="smpte-bars h-3 w-full"></div>
+        <div class="space-y-4 p-8">
+            <p class="font-mono text-xs tracking-widest text-rose-400 uppercase">Signal Interrupted · 500</p>
+            <h1 class="text-2xl font-bold text-zinc-50">Broadcast Technical Difficulties</h1>
+            <p class="text-sm text-zinc-400">
+                An unexpected server error interrupted this request. Please try tuning back to Live TV.
+            </p>
+            @if (!string.IsNullOrEmpty(_requestId))
+            {
+                <p class="font-mono text-xs text-zinc-500">Request ID: @_requestId</p>
+            }
+            <div class="pt-2">
+                <a href="/"
+                   class="inline-flex items-center justify-center rounded-lg bg-sky-500 px-4 py-2 text-sm font-semibold text-zinc-950 transition hover:bg-sky-400">
+                    Return to Live TV
+                </a>
+            </div>
+        </div>
+    </div>
+</section>
+
+@code {
+    [CascadingParameter]
+    private HttpContext? HttpContext { get; set; }
+
+    private string? _requestId;
+
+    protected override void OnInitialized()
+    {
+        _requestId = Activity.Current?.Id ?? HttpContext?.TraceIdentifier;
+    }
+}

@@ -6,7 +6,7 @@
 
 <PageTitle>Sign in — SchedulerTzy</PageTitle>
 
-<main class="mx-auto flex min-h-[calc(100vh-4rem)] max-w-md flex-col justify-center px-4 py-10 sm:px-6">
+<section class="mx-auto flex min-h-[calc(100vh-4rem)] max-w-md flex-col justify-center px-4 py-10 sm:px-6">
     <div class="rounded-2xl border border-zinc-800 bg-zinc-900/90 p-6 shadow-2xl sm:p-8">
         <header class="mb-6 space-y-1.5">
             <p class="text-xs font-semibold tracking-widest text-emerald-400 uppercase">SchedulerTzy Studio</p>
@@ -14,10 +14,10 @@
             <p class="text-sm text-zinc-400">Manage your live broadcast channels and 24/7 playlists.</p>
         </header>
 
-        @if (string.Equals(Error, "invalid", StringComparison.OrdinalIgnoreCase))
+        @if (ErrorMessage is not null)
         {
             <div role="alert" class="mb-5 rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-sm text-rose-200">
-                Invalid email or password. Please check your credentials and try again.
+                @ErrorMessage
             </div>
         }
 
@@ -91,7 +91,7 @@
             </a>
         </p>
     </div>
-</main>
+</section>
 
 @code {
     [SupplyParameterFromQuery(Name = "error")]
@@ -99,6 +99,14 @@
 
     [SupplyParameterFromQuery(Name = "returnUrl")]
     public string? ReturnUrl { get; set; }
+
+    private string? ErrorMessage => Error?.ToLowerInvariant() switch
+    {
+        "invalid" => "Invalid email or password. Please check your credentials and try again.",
+        "locked" => "Too many failed sign-in attempts. Please wait a few minutes before trying again.",
+        "rate_limited" => "Too many requests from your connection. Please wait a moment and try again.",
+        _ => null
+    };
 
     private string? SafeReturnUrl =>
         !string.IsNullOrWhiteSpace(ReturnUrl)

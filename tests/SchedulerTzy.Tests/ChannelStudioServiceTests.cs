@@ -394,11 +394,16 @@ public sealed class ChannelStudioServiceTests : IAsyncLifetime
 
         var loaded = await _sut.GetChannelForEditorAsync(channel.Id, OwnerOneId);
         Assert.NotNull(loaded);
-        var slot = Assert.Single(loaded.Slots);
-        Assert.Equal(videos[1].Id, slot.VideoItemId);
-        Assert.Equal(72_120, slot.StartSecondOfDay);
-        Assert.Equal(240, slot.DurationSeconds);
-        Assert.Equal("Monday Override", slot.CustomTitle);
+        Assert.Equal(2, loaded.Slots.Count);
+
+        var original = Assert.Single(loaded.Slots, s => s.VideoItemId == videos[0].Id);
+        Assert.Equal(DaysOfWeekMask.EveryDay & ~DaysOfWeekMask.Monday, original.DaysOfWeekMask);
+
+        var overrideSlot = Assert.Single(loaded.Slots, s => s.VideoItemId == videos[1].Id);
+        Assert.Equal(DaysOfWeekMask.Monday, overrideSlot.DaysOfWeekMask);
+        Assert.Equal(72_120, overrideSlot.StartSecondOfDay);
+        Assert.Equal(240, overrideSlot.DurationSeconds);
+        Assert.Equal("Monday Override", overrideSlot.CustomTitle);
     }
 
     [Fact]
@@ -476,11 +481,12 @@ public sealed class ChannelStudioServiceTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task SchedulePlaylistBlockAsync_WithLoopToFillDay_StopsBeforeExceeding24Hours()
+    public async Task SchedulePlaylistBlockAsync_WithLoopToFillDay_FillsFull24HoursWithoutGaps()
     {
         var channel = await CreateChannelAsync(113, "loop-cap");
         var videos = await SeedVideosAsync(("vid_cap", "Thousand Second Clip", 1000));
 
+        // 86 * 1000s = 86,000s plus a capped 400s final slot fills all 86,400s cleanly.
         var result = await _sut.SchedulePlaylistBlockAsync(
             channel.Id,
             OwnerOneId,
@@ -491,24 +497,96 @@ public sealed class ChannelStudioServiceTests : IAsyncLifetime
             loopToFillDay: true);
 
         Assert.True(result.Success);
-        Assert.Equal(86, result.ScheduledCount);
+        Assert.Equal(87, result.ScheduledCount);
+
+        var loaded = await _sut.GetChannelForEditorAsync(channel.Id, OwnerOneId);
+        Assert.NotNull(loaded);
+        Assert.Equal(86_400, loaded.Slots.Sum(s => s.DurationSeconds));
+        Assert.Equal(400, loaded.Slots.OrderBy(s => s.SortOrder).Last().DurationSeconds);
     }
 
     [Fact]
-    public async Task GetRecentVideosAsync_ReturnsOrderedVideosRespectingLimit()
+    public async Task GetRecentVideosAsync_ScopesByOwnerOrdersByRecencyAndRespectsLimit()
     {
-        await SeedVideosAsync(
-            ("vid_z", "Zulu Track", 120),
-            ("vid_a", "Alpha Track", 240),
-            ("vid_m", "Mike Track", 180));
+        var seedDtos = new[]
+        {
+            new ImportedVideoDto("sys_seed", "System Seed Clip", "Blender", "https://i.ytimg.com/vi/sys_seed/hqdefault.jpg", 120)
+        };
+        await _sut.UpsertImportedVideosAsync(seedDtos, "PL_SEED", ownerId: null);
 
-        var topTwo = await _sut.GetRecentVideosAsync(limit: 2);
+        var ownerTwoDtos = new[]
+        {
+            new ImportedVideoDto("owner2_vid", "OwnerTwo Exclusive", "Creator2", "https://i.ytimg.com/vi/owner2_vid/hqdefault.jpg", 150)
+        };
+        await _sut.UpsertImportedVideosAsync(ownerTwoDtos, "PL_O2", ownerId: OwnerTwoId);
 
+        var ownerOneVideos = await _sut.UpsertImportedVideosAsync(
+            [
+                new ImportedVideoDto("vid_z", "Zulu Track", "Creator1", "https://i.ytimg.com/vi/vid_z/hqdefault.jpg", 120),
+                new ImportedVideoDto("vid_a", "Alpha Track", "Creator1", "https://i.ytimg.com/vi/vid_a/hqdefault.jpg", 240)
+            ],
+            "PL_O1",
+            ownerId: OwnerOneId);
+
+        // Give ownerOneVideos deterministic distinct CreatedAtUtc timestamps for assertion.
+        await using (var db = await _dbFactory.CreateDbContextAsync())
+        {
+            var z = await db.VideoItems.FirstAsync(v => v.Id == ownerOneVideos[0].Id);
+            var a = await db.VideoItems.FirstAsync(v => v.Id == ownerOneVideos[1].Id);
+            z.CreatedAtUtc = new DateTimeOffset(2026, 6, 1, 12, 0, 0, TimeSpan.Zero);
+            a.CreatedAtUtc = new DateTimeOffset(2026, 6, 1, 10, 0, 0, TimeSpan.Zero);
+            await db.SaveChangesAsync();
+        }
+
+        var topThree = await _sut.GetRecentVideosAsync(ownerId: OwnerOneId, limit: 10);
+        Assert.Equal(3, topThree.Count);
+        Assert.Equal("Zulu Track", topThree[0].Title);
+        Assert.Equal("Alpha Track", topThree[1].Title);
+        Assert.Equal("System Seed Clip", topThree[2].Title);
+        Assert.DoesNotContain(topThree, v => v.YouTubeVideoId == "owner2_vid");
+
+        var topTwo = await _sut.GetRecentVideosAsync(ownerId: OwnerOneId, limit: 2);
         Assert.Equal(2, topTwo.Count);
-        Assert.Equal("Alpha Track", topTwo[0].Title);
-        Assert.Equal("Mike Track", topTwo[1].Title);
+        Assert.Equal("Zulu Track", topTwo[0].Title);
+        Assert.Equal("Alpha Track", topTwo[1].Title);
 
-        Assert.Empty(await _sut.GetRecentVideosAsync(limit: 0));
+        Assert.Empty(await _sut.GetRecentVideosAsync(ownerId: OwnerOneId, limit: 0));
+    }
+
+    [Fact]
+    public async Task SchedulePlaylistBlockAsync_ReplaceOverlapsOnSingleDay_PreservesNonCollidingDays()
+    {
+        var channel = await CreateChannelAsync(114, "day-bit-subtract");
+        var videos = await SeedVideosAsync(
+            ("vid_wkdy", "Weekday Show", 600),
+            ("vid_mon", "Monday Special", 600));
+
+        await _sut.SchedulePlaylistBlockAsync(
+            channel.Id,
+            OwnerOneId,
+            [videos[0].Id],
+            startSecondOfDay: 36_000,
+            daysMask: DaysOfWeekMask.Weekdays,
+            replaceOverlaps: false);
+
+        var replaced = await _sut.SchedulePlaylistBlockAsync(
+            channel.Id,
+            OwnerOneId,
+            [videos[1].Id],
+            startSecondOfDay: 36_000,
+            daysMask: DaysOfWeekMask.Monday,
+            replaceOverlaps: true);
+
+        Assert.True(replaced.Success);
+
+        var loaded = await _sut.GetChannelForEditorAsync(channel.Id, OwnerOneId);
+        Assert.NotNull(loaded);
+        Assert.Equal(2, loaded.Slots.Count);
+
+        var original = loaded.Slots.Single(s => s.VideoItemId == videos[0].Id);
+        var mondaySlot = loaded.Slots.Single(s => s.VideoItemId == videos[1].Id);
+        Assert.Equal(DaysOfWeekMask.Tuesday | DaysOfWeekMask.Wednesday | DaysOfWeekMask.Thursday | DaysOfWeekMask.Friday, original.DaysOfWeekMask);
+        Assert.Equal(DaysOfWeekMask.Monday, mondaySlot.DaysOfWeekMask);
     }
 
     private Task<Channel> CreateChannelAsync(int number, string slug) =>
@@ -570,7 +648,7 @@ public sealed class ChannelStudioServiceTests : IAsyncLifetime
                     Id = Guid.NewGuid(),
                     ChannelId = channelId,
                     VideoItemId = video.Id,
-                    DaysOfWeekMask = daysMask,
+                    DaysOfWeekMask = daysMask.ShiftDays(cursor / SecondsPerDay),
                     StartSecondOfDay = cursor % SecondsPerDay,
                     DurationSeconds = video.DurationSeconds,
                     SortOrder = sortOrder++

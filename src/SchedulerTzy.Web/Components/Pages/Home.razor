@@ -86,6 +86,7 @@
                                 Volume="TunerState.Volume"
                                 OnToggleMute="ToggleMute"
                                 OnVolumeChanged="SetVolume"
+                                OnAutoplayMuted="HandleAutoplayMutedFallback"
                                 OnProgramEnded="HandleProgramEndedAsync"
                                 OnResync="HandleManualResyncAsync" />
 
@@ -313,7 +314,8 @@
                             _sidebarStates.TryGetValue(channel.Id, out var sideState);
                             var isChannelLive = sideState is { IsOnAir: true, NowPlaying: not null };
 
-                            <a href="@($"/watch/{channel.Slug}")"
+                            <a @key="channel.Id"
+                               href="@($"/watch/{channel.Slug}")"
                                class="@GetSidebarChannelClass(isCurrent)">
                                 <div class="flex items-center justify-between gap-2">
                                     <div class="flex min-w-0 items-center gap-2">
@@ -431,7 +433,7 @@
         var skipDuplicateActiveFetch = _justInitialized;
         _justInitialized = false;
 
-        _isLoading = true;
+        _isLoading = _activeChannel is null;
         _channelNotFound = false;
 
         if (_publicChannels.Count == 0)
@@ -456,7 +458,11 @@
         if (targetMeta is null)
         {
             var direct = await ChannelStudioService.GetChannelWithScheduleBySlugAsync(Slug!);
-            if (direct is { IsPublic: true })
+            var isOwner = direct is not null
+                && !string.IsNullOrWhiteSpace(_currentUserId)
+                && string.Equals(direct.OwnerId, _currentUserId, StringComparison.Ordinal);
+
+            if (direct is not null && (direct.IsPublic || isOwner))
             {
                 _channelsWithSchedulesBySlug[direct.Slug] = direct;
                 _activeChannel = direct;
@@ -587,6 +593,8 @@
     }
 
     private void ToggleMute() => TunerState.SetMuted(!TunerState.IsMuted);
+
+    private void HandleAutoplayMutedFallback() => TunerState.SetMuted(true);
 
     private void SetVolume(int volume) => TunerState.SetVolume(volume);
 

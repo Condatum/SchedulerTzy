@@ -26,17 +26,17 @@
                     Station Clock (@_referenceTimeZoneId)
                 </span>
                 <span class="tv-clock font-mono text-sm font-bold text-zinc-100">
-                    @GetReferenceLocalNow().ToString("ddd HH:mm:ss", CultureInfo.InvariantCulture)
+                    @GetReferenceLocalNow().ToString("ddd HH:mm", CultureInfo.InvariantCulture)
                 </span>
             </div>
 
             @if (_isTodaySelected)
             {
-                <a href="/guide#epg-now-marker"
-                   data-enhance-nav="false"
-                   class="inline-flex h-9 items-center rounded-xl border border-red-500/40 bg-red-500/15 px-3.5 text-xs font-semibold text-red-200 transition hover:bg-red-500/25">
+                <button type="button"
+                        data-scroll-target="epg-now-marker"
+                        class="inline-flex h-9 items-center rounded-xl border border-red-500/40 bg-red-500/15 px-3.5 text-xs font-semibold text-red-200 transition hover:bg-red-500/25 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-400">
                     Jump to Now
-                </a>
+                </button>
             }
         </div>
     </div>
@@ -89,9 +89,15 @@
     }
     else
     {
-        var referenceLocalNow = GetReferenceLocalNow();
-        var nowSeconds = (int)referenceLocalNow.TimeOfDay.TotalSeconds;
-        var nowLeftPx = ToPixels(nowSeconds);
+        var refTz = ResolveTimeZone(_referenceTimeZoneId);
+        var referenceLocalNow = TimeZoneInfo.ConvertTime(_utcNow, refTz);
+        var referenceDate = ResolveSelectedDate(DateOnly.FromDateTime(referenceLocalNow.DateTime), _selectedDayMask, _isTodaySelected);
+        var windowStartUtc = LocalDateToUtc(referenceDate, TimeSpan.Zero, refTz);
+        var windowEndUtc = LocalDateToUtc(referenceDate.AddDays(1), TimeSpan.Zero, refTz);
+        var windowTotalSeconds = Math.Max(1.0, (windowEndUtc - windowStartUtc).TotalSeconds);
+        var nowLeftPx = _isTodaySelected
+            ? Math.Clamp((_utcNow - windowStartUtc).TotalSeconds / windowTotalSeconds * TimelineWidthPx, 0, TimelineWidthPx)
+            : 0;
         var markerAnchorPx = Math.Max(0, nowLeftPx - 180);
 
         <div class="epg-scroller relative overflow-x-auto rounded-2xl border border-zinc-800/90 bg-zinc-950 shadow-2xl">
@@ -138,11 +144,9 @@
 
                     @foreach (var row in _rows)
                     {
-                        var channelLocalNow = ConvertToChannelLocal(_utcNow, row.TimeZoneId);
-                        var channelNowSec = (int)channelLocalNow.TimeOfDay.TotalSeconds;
-                        var isChannelToday = _selectedDayMask.Matches(channelLocalNow.DayOfWeek);
+                        var segments = BuildProjectedSegments(row, windowStartUtc, windowEndUtc, windowTotalSeconds, refTz);
 
-                        <div class="epg-channel-row flex min-h-[88px] items-stretch bg-zinc-950/70 transition-colors hover:bg-zinc-900/40">
+                        <div @key="row.ChannelId" class="epg-channel-row flex min-h-[88px] items-stretch bg-zinc-950/70 transition-colors hover:bg-zinc-900/40">
                             <a href="@($"/watch/{row.Slug}")"
                                class="sticky left-0 z-20 flex w-44 shrink-0 flex-col justify-center border-r border-zinc-800 bg-zinc-900/95 px-4 py-3 backdrop-blur-sm transition hover:bg-zinc-800/90 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-sky-400 sm:w-56">
                                 <div class="flex items-center gap-2">
@@ -165,7 +169,7 @@
                                          style="@($"left: {FormatPx(hour * PixelsPerHour)}; width: {FormatPx(PixelsPerHour)};")"></div>
                                 }
 
-                                @if (row.Slots.Count == 0)
+                                @if (segments.Count == 0)
                                 {
                                     <div class="flex h-full items-center px-4 text-xs text-zinc-500">
                                         Off-air / no programs scheduled for @_selectedDayMask.ToShortLabel()
@@ -173,33 +177,21 @@
                                 }
                                 else
                                 {
-                                    @foreach (var slot in row.Slots)
+                                    @foreach (var segment in segments)
                                     {
-                                        var clampedStart = Math.Clamp(slot.StartSecondOfDay, 0, SecondsPerDay - 1);
-                                        var visibleSeconds = Math.Min(slot.DurationSeconds, SecondsPerDay - clampedStart);
-                                        if (visibleSeconds <= 0)
-                                        {
-                                            continue;
-                                        }
+                                        var slot = segment.Slot;
 
-                                        var leftPx = ToPixels(clampedStart);
-                                        var rawWidthPx = ToPixels(visibleSeconds);
-                                        var widthPx = Math.Max(26.0, rawWidthPx - 2.0);
-                                        var isAiringNow = _isTodaySelected
-                                            && isChannelToday
-                                            && channelNowSec >= slot.StartSecondOfDay
-                                            && channelNowSec < slot.StartSecondOfDay + slot.DurationSeconds;
-
-                                        <a href="@($"/watch/{row.Slug}")"
-                                           aria-label="@($"{slot.Title} ({FormatTimeRange(slot.StartSecondOfDay, slot.DurationSeconds)}) on CH {row.ChannelNumber} {row.Name}")"
-                                           title="@($"{slot.Title} · {FormatTimeRange(slot.StartSecondOfDay, slot.DurationSeconds)}")"
-                                           style="@($"left: {FormatPx(leftPx)}; width: {FormatPx(widthPx)};")"
-                                           class="@GetSlotBlockClass(isAiringNow)">
+                                        <a @key="segment.Key"
+                                           href="@($"/watch/{row.Slug}")"
+                                           aria-label="@($"{slot.Title} ({segment.TimeRangeLabel}) on CH {row.ChannelNumber} {row.Name}")"
+                                           title="@($"{slot.Title} · {segment.TimeRangeLabel}")"
+                                           style="@($"left: {FormatPx(segment.LeftPx)}; width: {FormatPx(segment.WidthPx)};")"
+                                           class="@GetSlotBlockClass(segment.IsAiringNow)">
                                             <div class="flex min-w-0 items-center justify-between gap-1.5">
                                                 <span class="epg-slot-title text-xs font-semibold text-zinc-100">
                                                     @slot.Title
                                                 </span>
-                                                @if (isAiringNow && widthPx >= 88)
+                                                @if (segment.IsAiringNow && segment.WidthPx >= 88)
                                                 {
                                                     <span class="shrink-0 rounded bg-red-500/20 px-1 py-0.5 font-mono text-[9px] font-bold text-red-300 uppercase">
                                                         Live
@@ -207,7 +199,7 @@
                                                 }
                                             </div>
                                             <span class="tv-clock epg-slot-title mt-1 block font-mono text-[10px] text-zinc-400">
-                                                @FormatTimeRange(slot.StartSecondOfDay, slot.DurationSeconds)
+                                                @segment.TimeRangeLabel
                                             </span>
                                         </a>
                                     }
@@ -275,7 +267,7 @@
         if (firstRender && !_disposed && _timer is null)
         {
             _cts = new CancellationTokenSource();
-            _timer = new PeriodicTimer(TimeSpan.FromSeconds(1));
+            _timer = new PeriodicTimer(TimeSpan.FromSeconds(15));
             _timerLoopTask = RunClockAsync(_cts.Token);
         }
 
@@ -331,15 +323,107 @@
 
     private DateTimeOffset GetReferenceLocalNow() => ConvertToChannelLocal(_utcNow, _referenceTimeZoneId);
 
-    private static DateTimeOffset ConvertToChannelLocal(DateTimeOffset utcNow, string? timeZoneId)
+    private static DateTimeOffset ConvertToChannelLocal(DateTimeOffset utcNow, string? timeZoneId) =>
+        TimeZoneInfo.ConvertTime(utcNow, ResolveTimeZone(timeZoneId));
+
+    private static TimeZoneInfo ResolveTimeZone(string? timeZoneId)
     {
         if (!string.IsNullOrWhiteSpace(timeZoneId)
             && TimeZoneInfo.TryFindSystemTimeZoneById(timeZoneId, out var tz))
         {
-            return TimeZoneInfo.ConvertTime(utcNow, tz);
+            return tz;
         }
 
-        return TimeZoneInfo.ConvertTime(utcNow, TimeZoneInfo.Utc);
+        return TimeZoneInfo.Utc;
+    }
+
+    private static DateOnly ResolveSelectedDate(DateOnly todayDate, DaysOfWeekMask selectedMask, bool isTodaySelected)
+    {
+        if (isTodaySelected || selectedMask == DaysOfWeekMask.None)
+        {
+            return todayDate;
+        }
+
+        for (var offset = 0; offset < 7; offset++)
+        {
+            var candidate = todayDate.AddDays(offset);
+            if (selectedMask.Matches(candidate.DayOfWeek))
+            {
+                return candidate;
+            }
+        }
+
+        return todayDate;
+    }
+
+    private static DateTimeOffset LocalDateToUtc(DateOnly date, TimeSpan timeOfDay, TimeZoneInfo tz)
+    {
+        var unspecified = DateTime.SpecifyKind(date.ToDateTime(TimeOnly.MinValue).Add(timeOfDay), DateTimeKind.Unspecified);
+        while (tz.IsInvalidTime(unspecified))
+        {
+            unspecified = unspecified.AddMinutes(1);
+        }
+
+        return new DateTimeOffset(TimeZoneInfo.ConvertTimeToUtc(unspecified, tz), TimeSpan.Zero);
+    }
+
+    private IReadOnlyList<ProjectedEpgSegment> BuildProjectedSegments(
+        EpgChannelRow row,
+        DateTimeOffset windowStartUtc,
+        DateTimeOffset windowEndUtc,
+        double windowTotalSeconds,
+        TimeZoneInfo refTz)
+    {
+        if (row.Slots.Count == 0)
+        {
+            return Array.Empty<ProjectedEpgSegment>();
+        }
+
+        var channelTz = ResolveTimeZone(row.TimeZoneId);
+        var channelStartDate = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(windowStartUtc, channelTz).DateTime).AddDays(-1);
+        var channelEndDate = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(windowEndUtc, channelTz).DateTime);
+        var segments = new List<ProjectedEpgSegment>(row.Slots.Count);
+
+        for (var date = channelStartDate; date <= channelEndDate; date = date.AddDays(1))
+        {
+            foreach (var slot in row.Slots)
+            {
+                if (slot.DurationSeconds <= 0 || !slot.DaysOfWeekMask.Matches(date.DayOfWeek))
+                {
+                    continue;
+                }
+
+                var slotStartUtc = LocalDateToUtc(date, TimeSpan.FromSeconds(slot.StartSecondOfDay), channelTz);
+                var slotEndUtc = slotStartUtc.AddSeconds(slot.DurationSeconds);
+
+                var visStart = slotStartUtc > windowStartUtc ? slotStartUtc : windowStartUtc;
+                var visEnd = slotEndUtc < windowEndUtc ? slotEndUtc : windowEndUtc;
+                if (visEnd <= visStart)
+                {
+                    continue;
+                }
+
+                var leftPx = (visStart - windowStartUtc).TotalSeconds / windowTotalSeconds * TimelineWidthPx;
+                var rawWidthPx = (visEnd - visStart).TotalSeconds / windowTotalSeconds * TimelineWidthPx;
+                var widthPx = Math.Max(4.0, rawWidthPx - 1.5);
+                var isAiringNow = _isTodaySelected && _utcNow >= slotStartUtc && _utcNow < slotEndUtc;
+
+                var refStart = TimeZoneInfo.ConvertTime(slotStartUtc, refTz);
+                var refEnd = TimeZoneInfo.ConvertTime(slotEndUtc, refTz);
+                var timeRangeLabel = $"{refStart.ToString("HH:mm", CultureInfo.InvariantCulture)}–{refEnd.ToString("HH:mm", CultureInfo.InvariantCulture)}";
+
+                segments.Add(new ProjectedEpgSegment(
+                    $"{slot.SlotId:N}-{date:yyyyMMdd}",
+                    slot,
+                    leftPx,
+                    widthPx,
+                    isAiringNow,
+                    timeRangeLabel));
+            }
+        }
+
+        segments.Sort(static (a, b) => a.LeftPx.CompareTo(b.LeftPx));
+        return segments;
     }
 
     private string GetSlotBlockClass(bool isAiringNow) => TwMerge.Merge(
@@ -348,24 +432,16 @@
             ? "border-sky-400/80 bg-sky-950/70 shadow-md ring-1 ring-sky-400/40 hover:bg-sky-900/80"
             : "border-zinc-700/80 bg-zinc-900/90 hover:border-zinc-500 hover:bg-zinc-800/95") ?? string.Empty;
 
-    private static double ToPixels(int seconds) => seconds * PixelsPerHour / 3600.0;
-
     private static string FormatPx(double px) =>
         $"{px.ToString("F2", CultureInfo.InvariantCulture)}px";
 
-    private static string FormatTimeRange(int startSecondOfDay, int durationSeconds)
-    {
-        var start = FormatTimeOfDay(startSecondOfDay);
-        var end = FormatTimeOfDay(startSecondOfDay + durationSeconds);
-        return $"{start}–{end}";
-    }
-
-    private static string FormatTimeOfDay(int secondOfDay)
-    {
-        var normalized = ((secondOfDay % SecondsPerDay) + SecondsPerDay) % SecondsPerDay;
-        var ts = TimeSpan.FromSeconds(normalized);
-        return $"{ts.Hours:00}:{ts.Minutes:00}";
-    }
+    private sealed record ProjectedEpgSegment(
+        string Key,
+        EpgSlotDto Slot,
+        double LeftPx,
+        double WidthPx,
+        bool IsAiringNow,
+        string TimeRangeLabel);
 
     public async ValueTask DisposeAsync()
     {

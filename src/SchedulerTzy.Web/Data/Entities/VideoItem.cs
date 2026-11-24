@@ -19,6 +19,13 @@ public class VideoItem
 
     public string? SourcePlaylistId { get; set; }
 
+    /// <summary>
+    /// Creator who imported this record (null for system-seeded demo clips).
+    /// </summary>
+    public string? OwnerId { get; set; }
+
+    public ApplicationUser? Owner { get; set; }
+
     public DateTimeOffset CreatedAtUtc { get; set; } = DateTimeOffset.UtcNow;
 
     public ICollection<ScheduleSlot> Slots { get; set; } = new List<ScheduleSlot>();

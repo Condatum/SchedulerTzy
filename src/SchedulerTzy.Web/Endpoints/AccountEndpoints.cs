@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
 using SchedulerTzy.Web.Data.Entities;
@@ -9,6 +10,11 @@ namespace SchedulerTzy.Web.Endpoints;
 /// </summary>
 public static class AccountEndpoints
 {
+    private const int MaxDisplayNameLength = 80;
+    private const int MaxEmailLength = 254;
+    private const int MinPasswordLength = 8;
+    private const int MaxPasswordLength = 128;
+
     public static IEndpointRouteBuilder MapAccountEndpoints(this IEndpointRouteBuilder endpoints)
     {
         ArgumentNullException.ThrowIfNull(endpoints);
@@ -23,24 +29,28 @@ public static class AccountEndpoints
             var safeReturnUrl = NormalizeLocalReturnUrl(returnUrl);
             var trimmedEmail = email?.Trim();
 
-            if (string.IsNullOrEmpty(trimmedEmail) || string.IsNullOrEmpty(password))
+            if (string.IsNullOrEmpty(trimmedEmail) ||
+                trimmedEmail.Length > MaxEmailLength ||
+                string.IsNullOrEmpty(password) ||
+                password.Length > MaxPasswordLength)
             {
-                return Results.LocalRedirect(BuildLoginErrorUrl(safeReturnUrl));
+                return Results.LocalRedirect(BuildLoginErrorUrl("invalid", safeReturnUrl));
             }
 
             var result = await signInManager.PasswordSignInAsync(
                 trimmedEmail,
                 password,
                 isPersistent: rememberMe == true,
-                lockoutOnFailure: false);
+                lockoutOnFailure: true);
 
             if (result.Succeeded)
             {
                 return Results.LocalRedirect(safeReturnUrl ?? "/studio");
             }
 
-            return Results.LocalRedirect(BuildLoginErrorUrl(safeReturnUrl));
-        });
+            var errorCode = result.IsLockedOut ? "locked" : "invalid";
+            return Results.LocalRedirect(BuildLoginErrorUrl(errorCode, safeReturnUrl));
+        }).RequireRateLimiting("auth");
 
         endpoints.MapPost("/account/perform-register", async (
             [FromForm] string? displayName,
@@ -56,8 +66,15 @@ public static class AccountEndpoints
                 string.IsNullOrEmpty(trimmedEmail) ||
                 string.IsNullOrEmpty(password))
             {
-                var missingMsg = Uri.EscapeDataString("Display name, email, and password are required.");
-                return Results.LocalRedirect($"/account/register?error={missingMsg}");
+                return Results.LocalRedirect("/account/register?error=missing");
+            }
+
+            if (trimmedName.Length > MaxDisplayNameLength ||
+                trimmedEmail.Length > MaxEmailLength ||
+                password.Length < MinPasswordLength ||
+                password.Length > MaxPasswordLength)
+            {
+                return Results.LocalRedirect("/account/register?error=invalid_length");
             }
 
             var user = new ApplicationUser
@@ -71,21 +88,30 @@ public static class AccountEndpoints
             var createResult = await userManager.CreateAsync(user, password);
             if (!createResult.Succeeded)
             {
-                var message = string.Join(" ", createResult.Errors.Select(e => e.Description));
-                if (string.IsNullOrWhiteSpace(message))
-                {
-                    message = "Unable to create your account. Please verify your details and try again.";
-                }
-
-                return Results.LocalRedirect($"/account/register?error={Uri.EscapeDataString(message)}");
+                var hasPasswordError = createResult.Errors.Any(e =>
+                    e.Code.Contains("Password", StringComparison.OrdinalIgnoreCase));
+                var errorCode = hasPasswordError ? "weak_password" : "registration_failed";
+                return Results.LocalRedirect($"/account/register?error={errorCode}");
             }
 
             await signInManager.SignInAsync(user, isPersistent: true);
             return Results.LocalRedirect("/studio");
-        });
+        }).RequireRateLimiting("auth");
 
-        endpoints.MapPost("/account/logout", async (SignInManager<ApplicationUser> signInManager) =>
+        endpoints.MapPost("/account/logout", async (
+            HttpContext httpContext,
+            IAntiforgery antiforgery,
+            SignInManager<ApplicationUser> signInManager) =>
         {
+            try
+            {
+                await antiforgery.ValidateRequestAsync(httpContext);
+            }
+            catch (AntiforgeryValidationException)
+            {
+                return Results.BadRequest("Invalid antiforgery token.");
+            }
+
             await signInManager.SignOutAsync();
             return Results.LocalRedirect("/");
         });
@@ -111,8 +137,8 @@ public static class AccountEndpoints
         return Uri.IsWellFormedUriString(candidate, UriKind.Relative) ? candidate : null;
     }
 
-    private static string BuildLoginErrorUrl(string? safeReturnUrl) =>
+    private static string BuildLoginErrorUrl(string errorCode, string? safeReturnUrl) =>
         safeReturnUrl is null
-            ? "/account/login?error=invalid"
-            : $"/account/login?error=invalid&returnUrl={Uri.EscapeDataString(safeReturnUrl)}";
+            ? $"/account/login?error={errorCode}"
+            : $"/account/login?error={errorCode}&returnUrl={Uri.EscapeDataString(safeReturnUrl)}";
 }

@@ -3,6 +3,10 @@ let player = null;
 let isPlayerReady = false;
 let activeDotNetRef = null;
 let initGeneration = 0;
+let pendingBroadcast = null;
+let desiredMuted = true;
+let desiredVolume = 80;
+let fullscreenBound = false;
 
 /**
  * Loads the YouTube IFrame Player API script once and resolves with window.YT.
@@ -48,6 +52,7 @@ export async function ensureYouTubeApi() {
         script.addEventListener(
             'error',
             () => {
+                script.remove();
                 apiLoadPromise = null;
                 reject(new Error('Failed to load YouTube IFrame API script.'));
             },
@@ -58,12 +63,35 @@ export async function ensureYouTubeApi() {
     return apiLoadPromise;
 }
 
+function clampVolume(volume) {
+    return Math.max(0, Math.min(100, Math.round(Number(volume) || 0)));
+}
+
+function ensureFullscreenSync() {
+    if (fullscreenBound || typeof document === 'undefined') {
+        return;
+    }
+
+    fullscreenBound = true;
+    document.addEventListener('fullscreenchange', () => {
+        activeDotNetRef
+            ?.invokeMethodAsync('OnFullscreenChanged', Boolean(document.fullscreenElement))
+            .catch(() => {});
+    });
+}
+
 /**
  * Initializes (or replaces) the singleton YouTube broadcast player inside containerId.
  */
-export async function initPlayer(containerId, dotNetRef, videoId, startSeconds = 0, startMuted = true) {
+export async function initPlayer(containerId, dotNetRef, videoId, startSeconds = 0, startMuted = true, initialVolume = 80) {
     const generation = ++initGeneration;
     destroyCurrentPlayer();
+    ensureFullscreenSync();
+
+    desiredMuted = Boolean(startMuted);
+    desiredVolume = clampVolume(initialVolume);
+    pendingBroadcast = null;
+    activeDotNetRef = dotNetRef;
 
     await ensureYouTubeApi();
 
@@ -77,8 +105,6 @@ export async function initPlayer(containerId, dotNetRef, videoId, startSeconds =
     }
 
     const clampedStart = Math.max(0, Math.floor(Number(startSeconds) || 0));
-    const muted = Boolean(startMuted);
-    activeDotNetRef = dotNetRef;
     isPlayerReady = false;
 
     player = new window.YT.Player(containerId, {
@@ -87,7 +113,7 @@ export async function initPlayer(containerId, dotNetRef, videoId, startSeconds =
         videoId,
         playerVars: {
             autoplay: 1,
-            mute: muted ? 1 : 0,
+            mute: (pendingBroadcast?.isMuted ?? desiredMuted) ? 1 : 0,
             controls: 0,
             disablekb: 1,
             rel: 0,
@@ -102,7 +128,26 @@ export async function initPlayer(containerId, dotNetRef, videoId, startSeconds =
                     return;
                 }
                 isPlayerReady = true;
-                applyMuteState(event.target, muted);
+                if (typeof event.target.setVolume === 'function') {
+                    event.target.setVolume(desiredVolume);
+                }
+
+                if (pendingBroadcast) {
+                    const queued = pendingBroadcast;
+                    pendingBroadcast = null;
+                    desiredMuted = Boolean(queued.isMuted);
+                    applyMuteState(event.target, desiredMuted);
+                    event.target.loadVideoById({
+                        videoId: queued.videoId,
+                        startSeconds: queued.startSeconds,
+                    });
+                    if (typeof event.target.playVideo === 'function') {
+                        event.target.playVideo();
+                    }
+                    return;
+                }
+
+                applyMuteState(event.target, desiredMuted);
                 if (clampedStart > 0 && typeof event.target.seekTo === 'function') {
                     event.target.seekTo(clampedStart, true);
                 }
@@ -132,12 +177,23 @@ export async function initPlayer(containerId, dotNetRef, videoId, startSeconds =
  * Switches the active player to another scheduled program at the requested offset.
  */
 export async function loadBroadcast(videoId, startSeconds = 0, isMuted = true) {
+    const clampedStart = Math.max(0, Math.floor(Number(startSeconds) || 0));
+    desiredMuted = Boolean(isMuted);
+
     if (!player || !isPlayerReady || typeof player.loadVideoById !== 'function') {
+        pendingBroadcast = {
+            videoId,
+            startSeconds: clampedStart,
+            isMuted: desiredMuted,
+        };
         return;
     }
 
-    const clampedStart = Math.max(0, Math.floor(Number(startSeconds) || 0));
-    applyMuteState(player, Boolean(isMuted));
+    pendingBroadcast = null;
+    applyMuteState(player, desiredMuted);
+    if (typeof player.setVolume === 'function') {
+        player.setVolume(desiredVolume);
+    }
     player.loadVideoById({
         videoId,
         startSeconds: clampedStart,
@@ -148,7 +204,7 @@ export async function loadBroadcast(videoId, startSeconds = 0, isMuted = true) {
 }
 
 /**
- * Corrects playback drift and prevents live-TV channels from remaining paused.
+ * Corrects playback drift and prevents live-TV channels from remaining paused or blocked unmuted.
  */
 export async function syncDrift(expectedSeconds) {
     if (!player || !isPlayerReady || typeof player.getPlayerState !== 'function') {
@@ -168,6 +224,19 @@ export async function syncDrift(expectedSeconds) {
         if (typeof player.playVideo === 'function') {
             player.playVideo();
         }
+    } else if (state === -1 || state === 5) {
+        // Browser policy blocked unmuted autoplay: fall back to muted playback so the broadcast airs cleanly.
+        if (!desiredMuted) {
+            desiredMuted = true;
+            applyMuteState(player, true);
+            activeDotNetRef?.invokeMethodAsync('OnAutoplayMutedFallback').catch(() => {});
+        }
+        if (typeof player.seekTo === 'function') {
+            player.seekTo(targetSeconds, true);
+        }
+        if (typeof player.playVideo === 'function') {
+            player.playVideo();
+        }
     }
 }
 
@@ -175,21 +244,25 @@ export async function syncDrift(expectedSeconds) {
  * Sets mute state on the active player.
  */
 export async function setMuted(muted) {
+    desiredMuted = Boolean(muted);
     if (!player || !isPlayerReady) {
         return;
     }
-    applyMuteState(player, Boolean(muted));
+    applyMuteState(player, desiredMuted);
+    if (!desiredMuted && typeof player.setVolume === 'function') {
+        player.setVolume(desiredVolume);
+    }
 }
 
 /**
  * Sets playback volume (0-100) on the active player.
  */
 export async function setVolume(volume) {
+    desiredVolume = clampVolume(volume);
     if (!player || !isPlayerReady || typeof player.setVolume !== 'function') {
         return;
     }
-    const clamped = Math.max(0, Math.min(100, Math.round(Number(volume) || 0)));
-    player.setVolume(clamped);
+    player.setVolume(desiredVolume);
 }
 
 /**
@@ -296,6 +369,7 @@ function applyMuteState(target, muted) {
 
 function destroyCurrentPlayer() {
     isPlayerReady = false;
+    pendingBroadcast = null;
     activeDotNetRef = null;
     if (player) {
         try {

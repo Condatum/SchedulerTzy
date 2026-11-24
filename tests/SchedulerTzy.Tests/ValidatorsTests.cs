@@ -248,9 +248,10 @@ public class ValidatorsTests
     }
 
     [Theory]
-    [InlineData(5)]
+    [InlineData(1)]
+    [InlineData(4)]
     [InlineData(1800)]
-    [InlineData(43_200)]
+    [InlineData(86_400)]
     public void SingleSlotValidator_ValidModel_Passes(int durationSeconds)
     {
         var model = new SingleSlotFormModel
@@ -273,7 +274,7 @@ public class ValidatorsTests
         {
             VideoItemId = Guid.Empty,
             StartTime = "25:00",
-            DurationSeconds = 4,
+            DurationSeconds = 0,
             DaysOfWeekMask = DaysOfWeekMask.None
         };
 
@@ -286,13 +287,13 @@ public class ValidatorsTests
     }
 
     [Fact]
-    public void SingleSlotValidator_DurationOver12Hours_Fails()
+    public void SingleSlotValidator_DurationOver24Hours_Fails()
     {
         var model = new SingleSlotFormModel
         {
             VideoItemId = Guid.NewGuid(),
             StartTime = "10:00",
-            DurationSeconds = 43_201,
+            DurationSeconds = 86_401,
             DaysOfWeekMask = DaysOfWeekMask.EveryDay
         };
 

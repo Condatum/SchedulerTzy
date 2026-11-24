@@ -20,9 +20,16 @@ public interface IChannelStudioService
 
     Task<Channel> UpdateChannelAsync(Guid channelId, string ownerId, ChannelFormModel form, CancellationToken ct = default);
 
-    Task<IReadOnlyList<VideoItem>> UpsertImportedVideosAsync(IReadOnlyList<ImportedVideoDto> dtos, string? playlistId, CancellationToken ct = default);
+    Task<IReadOnlyList<VideoItem>> UpsertImportedVideosAsync(
+        IReadOnlyList<ImportedVideoDto> dtos,
+        string? playlistId,
+        string? ownerId = null,
+        CancellationToken ct = default);
 
-    Task<IReadOnlyList<VideoItem>> GetRecentVideosAsync(int limit = 50, CancellationToken ct = default);
+    Task<IReadOnlyList<VideoItem>> GetRecentVideosAsync(
+        string? ownerId = null,
+        int limit = 50,
+        CancellationToken ct = default);
 
     Task<(bool Success, string? Error, int ScheduledCount)> SchedulePlaylistBlockAsync(
         Guid channelId,

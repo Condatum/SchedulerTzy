@@ -1,5 +1,6 @@
 using System.Globalization;
 using Microsoft.EntityFrameworkCore;
+using Npgsql;
 using SchedulerTzy.Web.Data;
 using SchedulerTzy.Web.Data.Entities;
 using SchedulerTzy.Web.Models;
@@ -53,12 +54,19 @@ public sealed class ChannelStudioService(
         }
 
         await using var db = await dbFactory.CreateDbContextAsync(ct);
-        return await db.Channels
+        var channel = await db.Channels
             .AsNoTracking()
             .AsSplitQuery()
             .Include(c => c.Slots.OrderBy(s => s.StartSecondOfDay).ThenBy(s => s.SortOrder))
             .ThenInclude(s => s.VideoItem)
-            .FirstOrDefaultAsync(c => c.Id == channelId && c.OwnerId == userId, ct);
+            .FirstOrDefaultAsync(c => c.Id == channelId, ct);
+
+        if (channel is null || !string.Equals(channel.OwnerId, userId, StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        return channel;
     }
 
     public async Task<IReadOnlyList<Channel>> GetOwnedChannelsAsync(string userId, CancellationToken ct = default)
@@ -84,6 +92,8 @@ public sealed class ChannelStudioService(
         var (name, slug, category, timeZoneId) = ValidateAndNormalizeChannelForm(form);
 
         await using var db = await dbFactory.CreateDbContextAsync(ct);
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+
         await EnsureChannelUniquenessAsync(db, form.ChannelNumber, slug, excludeChannelId: null, ct);
 
         var channel = new Channel
@@ -101,7 +111,17 @@ public sealed class ChannelStudioService(
         };
 
         db.Channels.Add(channel);
-        await db.SaveChangesAsync(ct);
+        try
+        {
+            await db.SaveChangesAsync(ct);
+            await tx.CommitAsync(ct);
+        }
+        catch (DbUpdateException ex) when (IsUniqueConstraintViolation(ex))
+        {
+            throw new InvalidOperationException(
+                $"Channel number {form.ChannelNumber} or slug '{slug}' is already in use.", ex);
+        }
+
         return channel;
     }
 
@@ -113,8 +133,9 @@ public sealed class ChannelStudioService(
         var (name, slug, category, timeZoneId) = ValidateAndNormalizeChannelForm(form);
 
         await using var db = await dbFactory.CreateDbContextAsync(ct);
-        var channel = await GetOwnedChannelAsync(db, channelId, ownerId, includeSlots: false, ct);
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
 
+        var channel = await GetOwnedChannelAsync(db, channelId, ownerId, includeSlots: false, ct);
         await EnsureChannelUniquenessAsync(db, form.ChannelNumber, slug, excludeChannelId: channelId, ct);
 
         channel.ChannelNumber = form.ChannelNumber;
@@ -125,13 +146,24 @@ public sealed class ChannelStudioService(
         channel.TimeZoneId = timeZoneId;
         channel.IsPublic = form.IsPublic;
 
-        await db.SaveChangesAsync(ct);
+        try
+        {
+            await db.SaveChangesAsync(ct);
+            await tx.CommitAsync(ct);
+        }
+        catch (DbUpdateException ex) when (IsUniqueConstraintViolation(ex))
+        {
+            throw new InvalidOperationException(
+                $"Channel number {form.ChannelNumber} or slug '{slug}' is already in use.", ex);
+        }
+
         return channel;
     }
 
     public async Task<IReadOnlyList<VideoItem>> UpsertImportedVideosAsync(
         IReadOnlyList<ImportedVideoDto> dtos,
         string? playlistId,
+        string? ownerId = null,
         CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(dtos);
@@ -141,6 +173,7 @@ public sealed class ChannelStudioService(
             return Array.Empty<VideoItem>();
         }
 
+        var normalizedOwnerId = string.IsNullOrWhiteSpace(ownerId) ? null : ownerId.Trim();
         var normalizedYtIds = dtos
             .Select(d => Clamp(d.YouTubeVideoId.Trim(), 32))
             .Where(id => !string.IsNullOrEmpty(id))
@@ -155,7 +188,7 @@ public sealed class ChannelStudioService(
         await using var db = await dbFactory.CreateDbContextAsync(ct);
 
         var existingItems = await db.VideoItems
-            .Where(v => normalizedYtIds.Contains(v.YouTubeVideoId))
+            .Where(v => v.OwnerId == normalizedOwnerId && normalizedYtIds.Contains(v.YouTubeVideoId))
             .ToListAsync(ct);
 
         var itemsByYtId = new Dictionary<string, VideoItem>(StringComparer.Ordinal);
@@ -210,6 +243,7 @@ public sealed class ChannelStudioService(
                     ThumbnailUrl = thumbnailUrl,
                     DurationSeconds = Math.Max(1, dto.DurationSeconds),
                     SourcePlaylistId = normalizedPlaylistId,
+                    OwnerId = normalizedOwnerId,
                     CreatedAtUtc = DateTimeOffset.UtcNow
                 };
 
@@ -227,19 +261,33 @@ public sealed class ChannelStudioService(
         return results;
     }
 
-    public async Task<IReadOnlyList<VideoItem>> GetRecentVideosAsync(int limit = 50, CancellationToken ct = default)
+    public async Task<IReadOnlyList<VideoItem>> GetRecentVideosAsync(
+        string? ownerId = null,
+        int limit = 50,
+        CancellationToken ct = default)
     {
         if (limit <= 0)
         {
             return Array.Empty<VideoItem>();
         }
 
+        var normalizedOwnerId = string.IsNullOrWhiteSpace(ownerId) ? null : ownerId.Trim();
         await using var db = await dbFactory.CreateDbContextAsync(ct);
-        return await db.VideoItems
+
+        var scoped = await db.VideoItems
             .AsNoTracking()
-            .OrderBy(v => v.Title)
-            .Take(limit)
+            .Where(v => normalizedOwnerId == null
+                ? v.OwnerId == null
+                : v.OwnerId == normalizedOwnerId || v.OwnerId == null)
             .ToListAsync(ct);
+
+        // Sort client-side after scoping so PostgreSQL and SQLite test providers behave identically on DateTimeOffset.
+        return scoped
+            .OrderByDescending(v => v.OwnerId == normalizedOwnerId && normalizedOwnerId != null)
+            .ThenByDescending(v => v.CreatedAtUtc)
+            .ThenBy(v => v.Title, StringComparer.OrdinalIgnoreCase)
+            .Take(limit)
+            .ToList();
     }
 
     public async Task<(bool Success, string? Error, int ScheduledCount)> SchedulePlaylistBlockAsync(
@@ -271,6 +319,8 @@ public sealed class ChannelStudioService(
         }
 
         await using var db = await dbFactory.CreateDbContextAsync(ct);
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+
         var channel = await GetOwnedChannelAsync(db, channelId, ownerId, includeSlots: true, ct);
 
         var distinctIds = videoItemIds.Distinct().ToList();
@@ -297,35 +347,25 @@ public sealed class ChannelStudioService(
         var existingSlots = channel.Slots.ToList();
         var nextSortOrder = GetNextSortOrder(existingSlots);
 
-        IReadOnlyList<VideoItem> videosToSchedule = orderedVideos;
+        List<ScheduleSlot> candidateSlots;
         if (loopToFillDay)
         {
-            var tiledVideos = new List<VideoItem>();
-            var cumulativeSeconds = 0;
-            var index = 0;
-
-            while (true)
-            {
-                var next = orderedVideos[index];
-                if (cumulativeSeconds + next.DurationSeconds > SecondsPerDay)
-                {
-                    break;
-                }
-
-                tiledVideos.Add(next);
-                cumulativeSeconds += next.DurationSeconds;
-                index = (index + 1) % orderedVideos.Count;
-            }
-
-            videosToSchedule = tiledVideos;
+            candidateSlots = BuildFullDayLoopedSlots(
+                channelId,
+                orderedVideos,
+                startSecondOfDay,
+                daysMask,
+                nextSortOrder);
         }
-
-        var candidateSlots = scheduleEngine.BuildSequentialSlots(
-            channelId,
-            videosToSchedule,
-            startSecondOfDay,
-            daysMask,
-            nextSortOrder);
+        else
+        {
+            candidateSlots = scheduleEngine.BuildSequentialSlots(
+                channelId,
+                orderedVideos,
+                startSecondOfDay,
+                daysMask,
+                nextSortOrder).ToList();
+        }
 
         if (candidateSlots.Count == 0)
         {
@@ -350,6 +390,7 @@ public sealed class ChannelStudioService(
 
         await db.ScheduleSlots.AddRangeAsync(candidateSlots, ct);
         await db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
         return (true, null, candidateSlots.Count);
     }
 
@@ -379,6 +420,8 @@ public sealed class ChannelStudioService(
         }
 
         await using var db = await dbFactory.CreateDbContextAsync(ct);
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+
         var channel = await GetOwnedChannelAsync(db, channelId, ownerId, includeSlots: true, ct);
 
         var video = await db.VideoItems.FirstOrDefaultAsync(v => v.Id == form.VideoItemId, ct);
@@ -393,9 +436,9 @@ public sealed class ChannelStudioService(
             return (false, "Duration must be greater than 0 seconds.");
         }
 
-        if (startSecondOfDay + effectiveDuration > SecondsPerDay)
+        if (effectiveDuration > SecondsPerDay)
         {
-            return (false, "Slot extends past midnight (24:00). Choose an earlier start time or shorter duration.");
+            return (false, "Duration cannot exceed 24 hours (86,400 seconds).");
         }
 
         var existingSlots = channel.Slots.ToList();
@@ -419,6 +462,7 @@ public sealed class ChannelStudioService(
 
         db.ScheduleSlots.Add(candidate);
         await db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
         return (true, null);
     }
 
@@ -459,6 +503,70 @@ public sealed class ChannelStudioService(
 
         db.ScheduleSlots.RemoveRange(slots);
         await db.SaveChangesAsync(ct);
+    }
+
+    private List<ScheduleSlot> BuildFullDayLoopedSlots(
+        Guid channelId,
+        IReadOnlyList<VideoItem> orderedVideos,
+        int startSecondOfDay,
+        DaysOfWeekMask daysMask,
+        int startingSortOrder)
+    {
+        var tiledVideos = new List<VideoItem>();
+        var cumulativeSeconds = 0;
+        var index = 0;
+
+        while (cumulativeSeconds < SecondsPerDay)
+        {
+            var next = orderedVideos[index];
+            if (cumulativeSeconds + next.DurationSeconds <= SecondsPerDay)
+            {
+                tiledVideos.Add(next);
+                cumulativeSeconds += next.DurationSeconds;
+                index = (index + 1) % orderedVideos.Count;
+                continue;
+            }
+
+            // Try to fit a shorter eligible clip cleanly before truncating the loop boundary.
+            var remaining = SecondsPerDay - cumulativeSeconds;
+            var shorter = orderedVideos.FirstOrDefault(v => v.DurationSeconds <= remaining);
+            if (shorter is not null)
+            {
+                tiledVideos.Add(shorter);
+                cumulativeSeconds += shorter.DurationSeconds;
+                index = (index + 1) % orderedVideos.Count;
+                continue;
+            }
+
+            break;
+        }
+
+        var slots = scheduleEngine.BuildSequentialSlots(
+            channelId,
+            tiledVideos,
+            startSecondOfDay,
+            daysMask,
+            startingSortOrder).ToList();
+
+        var assignedSeconds = slots.Sum(s => s.DurationSeconds);
+        var leftover = SecondsPerDay - assignedSeconds;
+        if (leftover > 0 && orderedVideos.Count > 0)
+        {
+            var fillerVideo = orderedVideos[index % orderedVideos.Count];
+            var cursor = startSecondOfDay + assignedSeconds;
+            slots.Add(new ScheduleSlot
+            {
+                Id = Guid.NewGuid(),
+                ChannelId = channelId,
+                VideoItemId = fillerVideo.Id,
+                DaysOfWeekMask = daysMask.ShiftDays(cursor / SecondsPerDay),
+                StartSecondOfDay = cursor % SecondsPerDay,
+                DurationSeconds = leftover,
+                SortOrder = startingSortOrder + slots.Count
+            });
+        }
+
+        return slots;
     }
 
     private static async Task<Channel> GetOwnedChannelAsync(
@@ -507,6 +615,16 @@ public sealed class ChannelStudioService(
         {
             throw new InvalidOperationException($"Channel slug '{slug}' is already in use.");
         }
+    }
+
+    private static bool IsUniqueConstraintViolation(DbUpdateException ex)
+    {
+        if (ex.InnerException is PostgresException pg && pg.SqlState == PostgresErrorCodes.UniqueViolation)
+        {
+            return true;
+        }
+
+        return ex.InnerException?.Message.Contains("UNIQUE constraint failed", StringComparison.OrdinalIgnoreCase) == true;
     }
 
     private static (string Name, string Slug, string Category, string TimeZoneId) ValidateAndNormalizeChannelForm(
@@ -615,7 +733,39 @@ public sealed class ChannelStudioService(
             return $"Schedule conflicts with {conflictingSlots.Count} existing slot(s). Enable replace overlaps to overwrite them.";
         }
 
-        db.ScheduleSlots.RemoveRange(conflictingSlots);
+        // Subtract only the specific scheduled start day bits that collide with candidate slots.
+        foreach (var existing in conflictingSlots)
+        {
+            var maskToRemove = DaysOfWeekMask.None;
+            foreach (DayOfWeek day in Enum.GetValues<DayOfWeek>())
+            {
+                var dayMask = day.ToMask();
+                if (!existing.DaysOfWeekMask.HasFlag(dayMask))
+                {
+                    continue;
+                }
+
+                var singleDayProbe = new ScheduleSlot
+                {
+                    Id = existing.Id,
+                    StartSecondOfDay = existing.StartSecondOfDay,
+                    DurationSeconds = existing.DurationSeconds,
+                    DaysOfWeekMask = dayMask
+                };
+
+                if (scheduleEngine.FindOverlaps([singleDayProbe], candidateSlots).Count > 0)
+                {
+                    maskToRemove |= dayMask;
+                }
+            }
+
+            existing.DaysOfWeekMask &= ~maskToRemove;
+            if (existing.DaysOfWeekMask == DaysOfWeekMask.None)
+            {
+                db.ScheduleSlots.Remove(existing);
+            }
+        }
+
         return null;
     }
 

@@ -24,7 +24,7 @@
 
 <PageTitle>@(_channel is not null ? $"{_channel.Name} — Program Studio" : "Channel Studio") — SchedulerTzy</PageTitle>
 
-<main class="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
+<div class="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
     @if (_isLoading)
     {
         <div class="flex items-center justify-center rounded-2xl border border-zinc-800 bg-zinc-900/60 py-20">
@@ -545,7 +545,7 @@
                                                 ? slot.CustomTitle
                                                 : slot.VideoItem?.Title ?? "Scheduled Program";
 
-                                            <tr class="@(isLiveNow ? "bg-emerald-500/10" : "hover:bg-zinc-800/40")">
+                                            <tr @key="slot.Id" class="@(isLiveNow ? "bg-emerald-500/10" : "hover:bg-zinc-800/40")">
                                                 <td class="px-4 py-3 font-mono text-xs whitespace-nowrap text-zinc-200">
                                                     <span>@FormatTimeOfDay(slot.StartSecondOfDay)</span>
                                                     <span class="text-zinc-500"> &ndash; </span>
@@ -599,9 +599,10 @@
                                                 <td class="px-4 py-3 text-right whitespace-nowrap">
                                                     <button type="button"
                                                             aria-label="Delete slot @displayTitle"
+                                                            disabled="@(_deletingSlotId == slot.Id)"
                                                             @onclick="() => DeleteSlotAsync(slot.Id)"
-                                                            class="min-h-9 rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-1.5 text-xs font-medium text-rose-300 transition hover:bg-rose-500/20 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-400">
-                                                        Delete
+                                                            class="min-h-9 rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-1.5 text-xs font-medium text-rose-300 transition hover:bg-rose-500/20 disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-400">
+                                                        @(_deletingSlotId == slot.Id ? "Removing..." : "Delete")
                                                     </button>
                                                 </td>
                                             </tr>
@@ -615,7 +616,7 @@
             </section>
         </div>
     }
-</main>
+</div>
 
 <dialog @ref="_clearDialogRef"
         id="clear-schedule-dialog"
@@ -623,7 +624,7 @@
         aria-labelledby="clear-schedule-title"
         class="m-auto w-[calc(100%-2rem)] max-w-md rounded-2xl border border-zinc-800 bg-zinc-900 p-6 text-zinc-100 shadow-2xl overscroll-contain backdrop:overflow-hidden backdrop:overscroll-contain backdrop:bg-black/75 backdrop:backdrop-blur-xs">
     <div class="mb-4 flex items-start justify-between gap-4">
-        <h1 id="clear-schedule-title" class="text-xl font-bold text-zinc-50">Clear All Broadcast Slots?</h1>
+        <h2 id="clear-schedule-title" class="text-xl font-bold text-zinc-50">Clear All Broadcast Slots?</h2>
         <button type="button"
                 aria-label="Close confirmation dialog"
                 @onclick="CloseClearDialogAsync"
@@ -721,6 +722,7 @@
     private string? _blockError;
     private string? _singleSlotError;
     private int? _singleSlotCustomDuration;
+    private Guid? _deletingSlotId;
 
     private PlaylistImportFormModel _importForm = new();
     private EditContext _importEditContext = default!;
@@ -801,7 +803,7 @@
                 .ThenBy(s => s.SortOrder)
                 .ToList();
 
-            _recentLibraryVideos = (await ChannelStudioService.GetRecentVideosAsync(50)).ToList();
+            _recentLibraryVideos = (await ChannelStudioService.GetRecentVideosAsync(_userId, 50)).ToList();
             RefreshLibraryVideos();
             RefreshLiveStatus();
 
@@ -906,7 +908,7 @@
                 return;
             }
 
-            var saved = await ChannelStudioService.UpsertImportedVideosAsync(result.Videos, result.PlaylistId);
+            var saved = await ChannelStudioService.UpsertImportedVideosAsync(result.Videos, result.PlaylistId, ownerId: _userId);
             ApplyImportedVideos(saved, result.SourceTitle, result.SkippedCount);
 
             if (!autoSchedule24x7 || _channel is null)
@@ -959,7 +961,8 @@
         {
             var saved = await ChannelStudioService.UpsertImportedVideosAsync(
                 SampleOpenMovieDtos,
-                "PL_BLENDER_OPEN_MOVIES");
+                "PL_BLENDER_OPEN_MOVIES",
+                ownerId: _userId);
             ApplyImportedVideos(saved, "Blender Foundation Open-Movies", skippedCount: 0);
             _statusBanner = $"Loaded {saved.Count} Blender Foundation open-movie clip(s) into the importer.";
         }
@@ -1000,10 +1003,10 @@
         _showWatchLiveBannerLink = false;
         _errorBanner = null;
 
-        var sourceVideos = _importedVideos.Count > 0 ? _importedVideos : _libraryVideos;
+        var sourceVideos = _importedVideos;
         if (sourceVideos.Count == 0)
         {
-            _blockError = "Import or load videos in Step 1 before scheduling a playlist block.";
+            _blockError = "Import a YouTube playlist/video (or load sample clips) in Step 1 before scheduling a playlist block.";
             return;
         }
 
@@ -1113,11 +1116,12 @@
 
     private async Task DeleteSlotAsync(Guid slotId)
     {
-        if (string.IsNullOrWhiteSpace(_userId))
+        if (string.IsNullOrWhiteSpace(_userId) || _deletingSlotId == slotId)
         {
             return;
         }
 
+        _deletingSlotId = slotId;
         _statusBanner = null;
         _showWatchLiveBannerLink = false;
         _errorBanner = null;
@@ -1135,6 +1139,10 @@
         catch (Exception)
         {
             _errorBanner = "Unable to delete slot right now.";
+        }
+        finally
+        {
+            _deletingSlotId = null;
         }
     }
 
@@ -1227,6 +1235,10 @@
         else if (int.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed))
         {
             _singleSlotCustomDuration = parsed;
+        }
+        else
+        {
+            _singleSlotCustomDuration = 0;
         }
 
         SyncSingleSlotDuration();
