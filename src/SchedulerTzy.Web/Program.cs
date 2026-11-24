@@ -8,6 +8,7 @@ using SchedulerTzy.Web.Components;
 using SchedulerTzy.Web.Data;
 using SchedulerTzy.Web.Data.Entities;
 using SchedulerTzy.Web.Data.Queries;
+using SchedulerTzy.Web.Endpoints;
 using SchedulerTzy.Web.Services;
 using SchedulerTzy.Web.Services.Abstractions;
 using SchedulerTzy.Web.State;
@@ -105,6 +106,7 @@ app.UseAuthorization();
 app.UseAntiforgery();
 app.MapStaticAssets();
 app.MapDefaultEndpoints();
+app.MapAccountEndpoints();
 
 app.MapRazorComponents<App>()
     .AddInteractiveServerRenderMode();
