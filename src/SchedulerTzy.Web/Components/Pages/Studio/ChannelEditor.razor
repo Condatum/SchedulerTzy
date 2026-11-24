@@ -1,0 +1,1178 @@
+@page "/studio/channels/{ChannelId:guid}"
+@attribute [Authorize]
+@rendermode InteractiveServer
+@using System.Globalization
+@using System.Security.Claims
+@using LumexUI
+@using LumexUI.Common
+@using Microsoft.AspNetCore.Authorization
+@using Microsoft.AspNetCore.Components.Authorization
+@using Microsoft.AspNetCore.Components.Forms
+@using Microsoft.AspNetCore.Components.Web
+@using Microsoft.JSInterop
+@using SchedulerTzy.Web.Components.Shared
+@using SchedulerTzy.Web.Data.Entities
+@using SchedulerTzy.Web.Models
+@using SchedulerTzy.Web.Services.Abstractions
+@implements IAsyncDisposable
+
+@inject AuthenticationStateProvider AuthStateProvider
+@inject IChannelStudioService ChannelStudioService
+@inject IYouTubeImportService YouTubeImportService
+@inject IBroadcastScheduleEngine ScheduleEngine
+@inject IJSRuntime JS
+
+<PageTitle>@(_channel is not null ? $"{_channel.Name} — Program Studio" : "Channel Studio") — SchedulerTzy</PageTitle>
+
+<main class="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
+    @if (_isLoading)
+    {
+        <div class="flex items-center justify-center rounded-2xl border border-zinc-800 bg-zinc-900/60 py-20">
+            <LumexSpinner Color="ThemeColor.Primary" Label="Loading channel studio..." />
+        </div>
+    }
+    else if (_channel is null)
+    {
+        <LumexCard Class="mx-auto max-w-xl border border-zinc-800 bg-zinc-900/90 text-zinc-100">
+            <LumexCardBody Class="space-y-4 p-8 text-center">
+                <h1 class="text-xl font-bold text-zinc-50">Channel not found or access denied</h1>
+                <p class="text-sm text-zinc-400">
+                    @(_loadError ?? "This channel does not exist or belongs to another creator account.")
+                </p>
+                <div>
+                    <a href="/studio"
+                       class="inline-flex min-h-11 items-center justify-center rounded-xl bg-emerald-500 px-5 py-2.5 text-sm font-semibold text-zinc-950 transition hover:bg-emerald-400 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-300">
+                        Back to Creator Studio
+                    </a>
+                </div>
+            </LumexCardBody>
+        </LumexCard>
+    }
+    else
+    {
+        <header class="mb-8 flex flex-col gap-4 border-b border-zinc-800 pb-6 lg:flex-row lg:items-center lg:justify-between">
+            <div class="space-y-2">
+                <div class="flex flex-wrap items-center gap-2 text-xs text-zinc-400">
+                    <a href="/studio" class="font-medium text-emerald-400 hover:underline">&larr; Creator Studio</a>
+                    <span>/</span>
+                    <span class="font-mono">CH @_channel.ChannelNumber</span>
+                    <span>/</span>
+                    <span class="font-mono">@_channel.TimeZoneId</span>
+                </div>
+
+                <div class="flex flex-wrap items-center gap-3">
+                    <h1 class="text-2xl font-bold tracking-tight text-zinc-50 sm:text-3xl">@_channel.Name</h1>
+                    @if (_broadcastState?.IsOnAir == true)
+                    {
+                        <LumexChip Color="ThemeColor.Success" Variant="ChipVariant.Dot" Size="Size.Small">
+                            ON AIR NOW
+                        </LumexChip>
+                    }
+                    else
+                    {
+                        <LumexChip Color="ThemeColor.Default" Variant="ChipVariant.Flat" Size="Size.Small">
+                            OFF AIR
+                        </LumexChip>
+                    }
+                </div>
+
+                @if (_broadcastState is not null)
+                {
+                    <p class="text-sm text-zinc-400">
+                        Station Clock:
+                        <span class="font-mono text-zinc-200">
+                            @_broadcastState.ChannelLocalNow.ToString("ddd HH:mm:ss", CultureInfo.InvariantCulture)
+                        </span>
+                        (@_broadcastState.TimeZoneId)
+                        @if (_broadcastState.IsOnAir && _broadcastState.NowPlaying is not null)
+                        {
+                            <span class="ml-2 text-emerald-300">
+                                &bull; Airing: @_broadcastState.NowPlaying.Title
+                            </span>
+                        }
+                    </p>
+                }
+            </div>
+
+            <div class="flex flex-wrap items-center gap-3">
+                <button type="button"
+                        @onclick="RefreshLiveStatus"
+                        class="min-h-11 rounded-xl border border-zinc-700 bg-zinc-800 px-4 py-2 text-sm font-medium text-zinc-200 transition hover:bg-zinc-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-400">
+                    Refresh Live Status
+                </button>
+                <a href="/watch/@_channel.Slug"
+                   class="inline-flex min-h-11 items-center justify-center rounded-xl bg-emerald-500 px-4 py-2 text-sm font-semibold text-zinc-950 transition hover:bg-emerald-400 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-300">
+                    Watch Live Channel
+                </a>
+            </div>
+        </header>
+
+        @if (!string.IsNullOrWhiteSpace(_statusBanner))
+        {
+            <div role="status" class="mb-6 rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-200">
+                @_statusBanner
+            </div>
+        }
+
+        @if (!string.IsNullOrWhiteSpace(_errorBanner))
+        {
+            <div role="alert" class="mb-6 rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-sm text-rose-200">
+                @_errorBanner
+            </div>
+        }
+
+        <div class="grid gap-6 lg:grid-cols-12">
+            <!-- Panel A: YouTube Playlist / Video Importer -->
+            <section aria-labelledby="panel-a-heading" class="lg:col-span-6">
+                <LumexCard Class="h-full border border-zinc-800 bg-zinc-900/90 text-zinc-100">
+                    <LumexCardHeader Class="flex items-center justify-between gap-2 border-b border-zinc-800 pb-3">
+                        <div>
+                            <p class="text-xs font-semibold tracking-wider text-emerald-400 uppercase">Step 1 &bull; Media Library</p>
+                            <h2 id="panel-a-heading" class="text-lg font-bold text-zinc-50">YouTube Playlist &amp; Video Importer</h2>
+                        </div>
+                    </LumexCardHeader>
+
+                    <LumexCardBody Class="space-y-4 py-4">
+                        <EditForm EditContext="_importEditContext" OnValidSubmit="ImportFromYouTubeAsync" class="space-y-3">
+                            <FluentValidationValidator />
+
+                            <div class="space-y-1.5">
+                                <label for="yt-import-url" class="block text-sm font-medium text-zinc-200">
+                                    YouTube Playlist URL, Video URL, or ID
+                                </label>
+                                <div class="flex flex-col gap-2 sm:flex-row">
+                                    <input id="yt-import-url"
+                                           type="text"
+                                           inputmode="url"
+                                           autocorrect="off"
+                                           autocapitalize="none"
+                                           spellcheck="false"
+                                           placeholder="https://www.youtube.com/playlist?list=PL..."
+                                           @bind="_importForm.UrlOrId"
+                                           class="min-h-12 min-w-0 flex-1 rounded-xl border border-zinc-700 bg-zinc-950 px-3.5 py-2.5 text-base text-zinc-100 placeholder-zinc-500 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-400" />
+                                    <LumexButton Type="ButtonType.Submit"
+                                                 Color="ThemeColor.Primary"
+                                                 Disabled="_isImporting">
+                                        @(_isImporting ? "Fetching..." : "Fetch from YouTube")
+                                    </LumexButton>
+                                </div>
+                                <ValidationMessage For="() => _importForm.UrlOrId" class="text-xs text-rose-400" />
+                            </div>
+                        </EditForm>
+
+                        <div class="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-zinc-800 bg-zinc-950/70 px-3.5 py-2.5">
+                            <span class="text-xs text-zinc-400">Need instant test clips without calling YouTube?</span>
+                            <button type="button"
+                                    disabled="@_isImporting"
+                                    @onclick="LoadSampleMoviesAsync"
+                                    class="min-h-9 rounded-lg border border-zinc-700 bg-zinc-800 px-3 py-1.5 text-xs font-semibold text-zinc-100 transition hover:bg-zinc-700 disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-400">
+                                Load Sample Open-Movies
+                            </button>
+                        </div>
+
+                        @if (!string.IsNullOrWhiteSpace(_importError))
+                        {
+                            <div role="alert" class="rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-sm text-rose-200">
+                                @_importError
+                            </div>
+                        }
+
+                        @if (_importSkippedCount > 0)
+                        {
+                            <div role="status" class="rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-2.5 text-xs text-amber-200">
+                                Skipped @_importSkippedCount video(s) that were unavailable, private, or live streams without fixed duration.
+                            </div>
+                        }
+
+                        @if (_importedVideos.Count > 0)
+                        {
+                            var totalRuntime = _importedVideos.Sum(v => v.DurationSeconds);
+
+                            <div class="space-y-2.5">
+                                <div class="flex flex-wrap items-center justify-between gap-2 text-xs text-zinc-400">
+                                    <span class="font-semibold text-zinc-200">
+                                        @(_importSourceTitle ?? "Imported Videos") (@_importedVideos.Count video(s))
+                                    </span>
+                                    <span class="font-mono text-emerald-400">Total runtime: @FormatDuration(totalRuntime)</span>
+                                </div>
+
+                                <ul class="max-h-72 space-y-2 overflow-y-auto pr-1">
+                                    @foreach (var video in _importedVideos)
+                                    {
+                                        <li class="flex items-center gap-3 rounded-xl border border-zinc-800 bg-zinc-950/80 p-2">
+                                            <img src="@video.ThumbnailUrl"
+                                                 alt=""
+                                                 class="h-11 w-20 shrink-0 rounded-lg bg-zinc-800 object-cover" />
+                                            <div class="min-w-0 flex-1">
+                                                <p class="truncate text-sm font-medium text-zinc-100">@video.Title</p>
+                                                <p class="truncate text-xs text-zinc-400">@video.Author</p>
+                                            </div>
+                                            <span class="shrink-0 rounded-md bg-zinc-800 px-2 py-1 font-mono text-xs text-zinc-300">
+                                                @FormatDuration(video.DurationSeconds)
+                                            </span>
+                                        </li>
+                                    }
+                                </ul>
+                            </div>
+                        }
+                        else
+                        {
+                            <p class="rounded-xl border border-dashed border-zinc-800 px-4 py-6 text-center text-sm text-zinc-500">
+                                Paste a YouTube playlist or video URL above, or load the Blender Open-Movies pack to begin scheduling.
+                            </p>
+                        }
+                    </LumexCardBody>
+                </LumexCard>
+            </section>
+
+            <!-- Panel B: Auto-Schedule Entire Playlist ("Block Programmer") -->
+            <section aria-labelledby="panel-b-heading" class="lg:col-span-6">
+                <LumexCard Class="h-full border border-zinc-800 bg-zinc-900/90 text-zinc-100">
+                    <LumexCardHeader Class="border-b border-zinc-800 pb-3">
+                        <div>
+                            <p class="text-xs font-semibold tracking-wider text-emerald-400 uppercase">Step 2A &bull; Block Programmer</p>
+                            <h2 id="panel-b-heading" class="text-lg font-bold text-zinc-50">Auto-Schedule Entire Playlist</h2>
+                        </div>
+                    </LumexCardHeader>
+
+                    <LumexCardBody Class="py-4">
+                        <EditForm EditContext="_blockEditContext" OnValidSubmit="ScheduleBlockAsync" class="space-y-4">
+                            <FluentValidationValidator />
+
+                            @if (_blockEditContext.GetValidationMessages().Any())
+                            {
+                                <div role="alert" class="rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-sm text-rose-200">
+                                    <ValidationSummary />
+                                </div>
+                            }
+
+                            @if (!string.IsNullOrWhiteSpace(_blockError))
+                            {
+                                <div role="alert" class="rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-sm text-rose-200">
+                                    @_blockError
+                                </div>
+                            }
+
+                            <div class="space-y-1.5">
+                                <label for="block-start-time" class="block text-sm font-medium text-zinc-200">
+                                    Block Start Time (Channel Local)
+                                </label>
+                                <input id="block-start-time"
+                                       type="time"
+                                       required
+                                       value="@_blockForm.StartTime"
+                                       @onchange="OnBlockStartTimeChanged"
+                                       class="min-h-12 w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3.5 py-2.5 font-mono text-base text-zinc-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-400" />
+                                <p class="text-xs text-zinc-400">
+                                    Packs all @_importedVideos.Count imported video(s) back-to-back starting at this wall-clock time.
+                                </p>
+                                <ValidationMessage For="() => _blockForm.StartTime" class="text-xs text-rose-400" />
+                            </div>
+
+                            @RenderDayMaskSelector(
+                                "block-days",
+                                _blockForm.DaysOfWeekMask,
+                                mask => UpdateBlockDaysMask(mask))
+                            <ValidationMessage For="() => _blockForm.DaysOfWeekMask" class="text-xs text-rose-400" />
+
+                            <div class="flex items-center gap-2.5">
+                                <input id="block-replace-overlaps"
+                                       type="checkbox"
+                                       @bind="_blockForm.ReplaceOverlaps"
+                                       class="h-4 w-4 rounded border-zinc-600 bg-zinc-950 accent-emerald-500 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-400" />
+                                <label for="block-replace-overlaps" class="text-sm text-zinc-300 select-none">
+                                    Replace overlapping slots automatically
+                                </label>
+                            </div>
+
+                            <div class="pt-1">
+                                <LumexButton Type="ButtonType.Submit"
+                                             Color="ThemeColor.Primary"
+                                             FullWidth="true"
+                                             Disabled="_isSchedulingBlock">
+                                    @(_isSchedulingBlock ? "Scheduling Playlist..." : "Schedule Playlist Block")
+                                </LumexButton>
+                            </div>
+                        </EditForm>
+                    </LumexCardBody>
+                </LumexCard>
+            </section>
+
+            <!-- Panel C: Add Single Time Slot -->
+            <section aria-labelledby="panel-c-heading" class="lg:col-span-12">
+                <LumexCard Class="border border-zinc-800 bg-zinc-900/90 text-zinc-100">
+                    <LumexCardHeader Class="border-b border-zinc-800 pb-3">
+                        <div>
+                            <p class="text-xs font-semibold tracking-wider text-emerald-400 uppercase">Step 2B &bull; Precision Override</p>
+                            <h2 id="panel-c-heading" class="text-lg font-bold text-zinc-50">Add Single Time Slot</h2>
+                        </div>
+                    </LumexCardHeader>
+
+                    <LumexCardBody Class="py-4">
+                        <EditForm EditContext="_singleSlotEditContext" OnValidSubmit="AddSingleSlotAsync" class="space-y-4">
+                            <FluentValidationValidator />
+
+                            @if (_singleSlotEditContext.GetValidationMessages().Any())
+                            {
+                                <div role="alert" class="rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-sm text-rose-200">
+                                    <ValidationSummary />
+                                </div>
+                            }
+
+                            @if (!string.IsNullOrWhiteSpace(_singleSlotError))
+                            {
+                                <div role="alert" class="rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-sm text-rose-200">
+                                    @_singleSlotError
+                                </div>
+                            }
+
+                            <div class="grid gap-4 md:grid-cols-12">
+                                <div class="space-y-1.5 md:col-span-5">
+                                    <label for="slot-video" class="block text-sm font-medium text-zinc-200">Imported Video</label>
+                                    <select id="slot-video"
+                                            value="@_singleSlotForm.VideoItemId.ToString()"
+                                            @onchange="OnSingleSlotVideoChanged"
+                                            class="min-h-12 w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3.5 py-2.5 text-base text-zinc-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-400">
+                                        @if (_libraryVideos.Count == 0)
+                                        {
+                                            <option value="@Guid.Empty.ToString()">Import videos in Panel A first...</option>
+                                        }
+                                        else
+                                        {
+                                            @foreach (var video in _libraryVideos)
+                                            {
+                                                <option value="@video.Id.ToString()">
+                                                    @video.Title (@FormatDuration(video.DurationSeconds))
+                                                </option>
+                                            }
+                                        }
+                                    </select>
+                                    <ValidationMessage For="() => _singleSlotForm.VideoItemId" class="text-xs text-rose-400" />
+                                </div>
+
+                                <div class="space-y-1.5 md:col-span-2">
+                                    <label for="slot-start-time" class="block text-sm font-medium text-zinc-200">Start Time</label>
+                                    <input id="slot-start-time"
+                                           type="time"
+                                           step="1"
+                                           required
+                                           value="@_singleSlotForm.StartTime"
+                                           @onchange="OnSingleSlotStartTimeChanged"
+                                           class="min-h-12 w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2.5 font-mono text-base text-zinc-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-400" />
+                                    <ValidationMessage For="() => _singleSlotForm.StartTime" class="text-xs text-rose-400" />
+                                </div>
+
+                                <div class="space-y-1.5 md:col-span-2">
+                                    <label for="slot-duration-override" class="block text-sm font-medium text-zinc-200">Duration Override (sec)</label>
+                                    <input id="slot-duration-override"
+                                           type="number"
+                                           min="5"
+                                           max="43200"
+                                           placeholder="@GetDefaultDurationPlaceholder()"
+                                           value="@_singleSlotCustomDuration"
+                                           @onchange="OnSingleSlotCustomDurationChanged"
+                                           class="min-h-12 w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2.5 font-mono text-base text-zinc-100 placeholder-zinc-500 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-400" />
+                                    <ValidationMessage For="() => _singleSlotForm.DurationSeconds" class="text-xs text-rose-400" />
+                                </div>
+
+                                <div class="space-y-1.5 md:col-span-3">
+                                    <label for="slot-custom-title" class="block text-sm font-medium text-zinc-200">Custom Title (Optional)</label>
+                                    <input id="slot-custom-title"
+                                           type="text"
+                                           maxlength="200"
+                                           placeholder="Prime Time Feature"
+                                           @bind="_singleSlotForm.CustomTitle"
+                                           class="min-h-12 w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3.5 py-2.5 text-base text-zinc-100 placeholder-zinc-500 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-400" />
+                                </div>
+                            </div>
+
+                            <div class="flex flex-col gap-4 border-t border-zinc-800/80 pt-4 lg:flex-row lg:items-end lg:justify-between">
+                                <div class="space-y-2">
+                                    @RenderDayMaskSelector(
+                                        "single-slot-days",
+                                        _singleSlotForm.DaysOfWeekMask,
+                                        mask => UpdateSingleSlotDaysMask(mask))
+                                    <ValidationMessage For="() => _singleSlotForm.DaysOfWeekMask" class="text-xs text-rose-400" />
+                                </div>
+
+                                <div class="flex flex-col gap-3 sm:flex-row sm:items-center">
+                                    <div class="flex items-center gap-2.5">
+                                        <input id="slot-replace-overlaps"
+                                               type="checkbox"
+                                               @bind="_singleSlotForm.ReplaceOverlaps"
+                                               class="h-4 w-4 rounded border-zinc-600 bg-zinc-950 accent-emerald-500 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-400" />
+                                        <label for="slot-replace-overlaps" class="text-sm text-zinc-300 select-none">
+                                            Replace overlapping slots
+                                        </label>
+                                    </div>
+
+                                    <LumexButton Type="ButtonType.Submit"
+                                                 Color="ThemeColor.Primary"
+                                                 Disabled="_isAddingSlot">
+                                        @(_isAddingSlot ? "Adding Slot..." : "Add Slot")
+                                    </LumexButton>
+                                </div>
+                            </div>
+                        </EditForm>
+                    </LumexCardBody>
+                </LumexCard>
+            </section>
+
+            <!-- Panel D: Broadcast Lineup Table -->
+            <section aria-labelledby="panel-d-heading" class="lg:col-span-12">
+                <LumexCard Class="border border-zinc-800 bg-zinc-900/90 text-zinc-100">
+                    <LumexCardHeader Class="flex flex-col gap-3 border-b border-zinc-800 pb-4 sm:flex-row sm:items-center sm:justify-between">
+                        <div>
+                            <p class="text-xs font-semibold tracking-wider text-emerald-400 uppercase">Step 3 &bull; Broadcast Grid</p>
+                            <h2 id="panel-d-heading" class="text-lg font-bold text-zinc-50">
+                                Broadcast Lineup (@_orderedSlots.Count slot(s))
+                            </h2>
+                        </div>
+
+                        <LumexButton Color="ThemeColor.Danger"
+                                     Variant="Variant.Flat"
+                                     Size="Size.Small"
+                                     Disabled="@(_orderedSlots.Count == 0 || _isClearing)"
+                                     OnClick="OpenClearDialogAsync">
+                            Clear All Slots
+                        </LumexButton>
+                    </LumexCardHeader>
+
+                    <LumexCardBody Class="p-0">
+                        @if (_orderedSlots.Count == 0)
+                        {
+                            <div class="px-6 py-12 text-center text-sm text-zinc-400">
+                                No schedule slots configured yet. Import videos in Panel A and schedule a playlist block or single slot.
+                            </div>
+                        }
+                        else
+                        {
+                            <div class="overflow-x-auto">
+                                <table class="w-full border-collapse text-left text-sm">
+                                    <caption class="sr-only">Scheduled broadcast lineup for @_channel.Name</caption>
+                                    <thead>
+                                        <tr class="border-b border-zinc-800 bg-zinc-950/60 text-xs font-semibold tracking-wider text-zinc-400 uppercase">
+                                            <th scope="col" class="px-4 py-3">Time Window</th>
+                                            <th scope="col" class="px-4 py-3">Program</th>
+                                            <th scope="col" class="px-4 py-3">Days</th>
+                                            <th scope="col" class="px-4 py-3">Status</th>
+                                            <th scope="col" class="px-4 py-3 text-right">Actions</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody class="divide-y divide-zinc-800/80">
+                                        @foreach (var slot in _orderedSlots)
+                                        {
+                                            var isLiveNow = _broadcastState?.NowPlaying?.SlotId == slot.Id;
+                                            var endSecond = slot.StartSecondOfDay + slot.DurationSeconds;
+                                            var crossesMidnight = endSecond > SecondsPerDay;
+                                            var displayTitle = !string.IsNullOrWhiteSpace(slot.CustomTitle)
+                                                ? slot.CustomTitle
+                                                : slot.VideoItem?.Title ?? "Scheduled Program";
+
+                                            <tr class="@(isLiveNow ? "bg-emerald-500/10" : "hover:bg-zinc-800/40")">
+                                                <td class="px-4 py-3 font-mono text-xs whitespace-nowrap text-zinc-200">
+                                                    <span>@FormatTimeOfDay(slot.StartSecondOfDay)</span>
+                                                    <span class="text-zinc-500"> &ndash; </span>
+                                                    <span>@FormatTimeOfDay(endSecond)</span>
+                                                    @if (crossesMidnight)
+                                                    {
+                                                        <span class="ml-1 rounded bg-zinc-800 px-1 py-0.5 text-[10px] text-amber-300">+1d</span>
+                                                    }
+                                                </td>
+
+                                                <td class="px-4 py-3">
+                                                    <div class="flex items-center gap-3">
+                                                        @if (!string.IsNullOrWhiteSpace(slot.VideoItem?.ThumbnailUrl))
+                                                        {
+                                                            <img src="@slot.VideoItem.ThumbnailUrl"
+                                                                 alt=""
+                                                                 class="h-10 w-18 shrink-0 rounded-md bg-zinc-800 object-cover" />
+                                                        }
+                                                        <div class="min-w-0">
+                                                            <p class="truncate font-medium text-zinc-100">@displayTitle</p>
+                                                            <p class="truncate text-xs text-zinc-400">
+                                                                @if (!string.IsNullOrWhiteSpace(slot.CustomTitle) && slot.VideoItem is not null)
+                                                                {
+                                                                    <span>@slot.VideoItem.Title &bull; </span>
+                                                                }
+                                                                <span class="font-mono">@FormatDuration(slot.DurationSeconds)</span>
+                                                            </p>
+                                                        </div>
+                                                    </div>
+                                                </td>
+
+                                                <td class="px-4 py-3 whitespace-nowrap">
+                                                    <LumexChip Color="ThemeColor.Default" Variant="ChipVariant.Flat" Size="Size.Small">
+                                                        @slot.DaysOfWeekMask.ToShortLabel()
+                                                    </LumexChip>
+                                                </td>
+
+                                                <td class="px-4 py-3 whitespace-nowrap">
+                                                    @if (isLiveNow)
+                                                    {
+                                                        <LumexChip Color="ThemeColor.Success" Variant="ChipVariant.Dot" Size="Size.Small">
+                                                            ON AIR NOW
+                                                        </LumexChip>
+                                                    }
+                                                    else
+                                                    {
+                                                        <span class="text-xs text-zinc-500">Queued</span>
+                                                    }
+                                                </td>
+
+                                                <td class="px-4 py-3 text-right whitespace-nowrap">
+                                                    <button type="button"
+                                                            aria-label="Delete slot @displayTitle"
+                                                            @onclick="() => DeleteSlotAsync(slot.Id)"
+                                                            class="min-h-9 rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-1.5 text-xs font-medium text-rose-300 transition hover:bg-rose-500/20 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-400">
+                                                        Delete
+                                                    </button>
+                                                </td>
+                                            </tr>
+                                        }
+                                    </tbody>
+                                </table>
+                            </div>
+                        }
+                    </LumexCardBody>
+                </LumexCard>
+            </section>
+        </div>
+    }
+</main>
+
+<dialog @ref="_clearDialogRef"
+        id="clear-schedule-dialog"
+        closedby="any"
+        aria-labelledby="clear-schedule-title"
+        class="m-auto w-[calc(100%-2rem)] max-w-md rounded-2xl border border-zinc-800 bg-zinc-900 p-6 text-zinc-100 shadow-2xl overscroll-contain backdrop:overflow-hidden backdrop:overscroll-contain backdrop:bg-black/75 backdrop:backdrop-blur-xs">
+    <div class="mb-4 flex items-start justify-between gap-4">
+        <h1 id="clear-schedule-title" class="text-xl font-bold text-zinc-50">Clear All Broadcast Slots?</h1>
+        <button type="button"
+                aria-label="Close confirmation dialog"
+                @onclick="CloseClearDialogAsync"
+                class="min-h-9 rounded-lg border border-zinc-700 bg-zinc-800 px-2.5 text-xs font-medium text-zinc-300 transition hover:bg-zinc-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-400">
+            Close
+        </button>
+    </div>
+
+    <p class="text-sm text-zinc-300">
+        This removes all @_orderedSlots.Count scheduled slot(s) from this channel. Imported videos remain cached and can be re-scheduled anytime.
+    </p>
+
+    <div class="mt-6 flex items-center justify-end gap-3 border-t border-zinc-800 pt-4">
+        <button type="button"
+                autofocus
+                @onclick="CloseClearDialogAsync"
+                class="min-h-11 rounded-xl border border-zinc-700 bg-zinc-800 px-4 py-2 text-sm font-medium text-zinc-100 transition hover:bg-zinc-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-400">
+            Cancel
+        </button>
+        <LumexButton Color="ThemeColor.Danger"
+                     Disabled="_isClearing"
+                     OnClick="ConfirmClearScheduleAsync">
+            @(_isClearing ? "Clearing..." : "Clear All Slots")
+        </LumexButton>
+    </div>
+</dialog>
+
+@code {
+    private const int SecondsPerDay = 86_400;
+
+    private static readonly (DaysOfWeekMask Mask, string Label)[] DayPresets =
+    [
+        (DaysOfWeekMask.EveryDay, "Every Day"),
+        (DaysOfWeekMask.Weekdays, "Weekdays"),
+        (DaysOfWeekMask.Weekends, "Weekends")
+    ];
+
+    private static readonly (DaysOfWeekMask Day, string ShortLabel)[] IndividualDays =
+    [
+        (DaysOfWeekMask.Sunday, "Sun"),
+        (DaysOfWeekMask.Monday, "Mon"),
+        (DaysOfWeekMask.Tuesday, "Tue"),
+        (DaysOfWeekMask.Wednesday, "Wed"),
+        (DaysOfWeekMask.Thursday, "Thu"),
+        (DaysOfWeekMask.Friday, "Fri"),
+        (DaysOfWeekMask.Saturday, "Sat")
+    ];
+
+    private static readonly ImportedVideoDto[] SampleOpenMovieDtos =
+    [
+        new("aqz-KE-bpKQ", "Big Buck Bunny", "Blender Foundation", "https://i.ytimg.com/vi/aqz-KE-bpKQ/hqdefault.jpg", 596),
+        new("eRsGyueVLvQ", "Sintel", "Blender Foundation", "https://i.ytimg.com/vi/eRsGyueVLvQ/hqdefault.jpg", 888),
+        new("R6MlUcmOul8", "Tears of Steel", "Blender Foundation", "https://i.ytimg.com/vi/R6MlUcmOul8/hqdefault.jpg", 734),
+        new("WhWc3b3KhnY", "Spring", "Blender Foundation", "https://i.ytimg.com/vi/WhWc3b3KhnY/hqdefault.jpg", 464),
+        new("Y-rmzh0PI3c", "Cosmos Laundromat", "Blender Foundation", "https://i.ytimg.com/vi/Y-rmzh0PI3c/hqdefault.jpg", 731),
+        new("UXqq0ZvbOnk", "CHARGE", "Blender Foundation", "https://i.ytimg.com/vi/UXqq0ZvbOnk/hqdefault.jpg", 225),
+        new("u9lj-c29dxI", "Wing It!", "Blender Foundation", "https://i.ytimg.com/vi/u9lj-c29dxI/hqdefault.jpg", 208)
+    ];
+
+    [Parameter]
+    public Guid ChannelId { get; set; }
+
+    private ElementReference _clearDialogRef;
+    private IJSObjectReference? _tvPlayerModule;
+
+    private string? _userId;
+    private Guid? _loadedChannelId;
+    private Channel? _channel;
+    private BroadcastState? _broadcastState;
+    private List<ScheduleSlot> _orderedSlots = [];
+    private List<VideoItem> _importedVideos = [];
+    private List<VideoItem> _libraryVideos = [];
+
+    private bool _isLoading = true;
+    private bool _isImporting;
+    private bool _isSchedulingBlock;
+    private bool _isAddingSlot;
+    private bool _isClearing;
+
+    private string? _loadError;
+    private string? _statusBanner;
+    private string? _errorBanner;
+    private string? _importError;
+    private string? _importSourceTitle;
+    private int _importSkippedCount;
+    private string? _blockError;
+    private string? _singleSlotError;
+    private int? _singleSlotCustomDuration;
+
+    private PlaylistImportFormModel _importForm = new();
+    private EditContext _importEditContext = default!;
+
+    private ScheduleBlockFormModel _blockForm = new();
+    private EditContext _blockEditContext = default!;
+
+    private SingleSlotFormModel _singleSlotForm = new();
+    private EditContext _singleSlotEditContext = default!;
+
+    protected override void OnInitialized()
+    {
+        _importEditContext = new EditContext(_importForm);
+        _blockEditContext = new EditContext(_blockForm);
+        _singleSlotEditContext = new EditContext(_singleSlotForm);
+    }
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (_loadedChannelId != ChannelId)
+        {
+            _loadedChannelId = ChannelId;
+            _importedVideos.Clear();
+            _libraryVideos.Clear();
+            _importSourceTitle = null;
+            _importSkippedCount = 0;
+            _statusBanner = null;
+            _errorBanner = null;
+            _importError = null;
+            _blockError = null;
+            _singleSlotError = null;
+            _singleSlotCustomDuration = null;
+            _singleSlotForm.VideoItemId = Guid.Empty;
+            _singleSlotForm.DurationSeconds = 0;
+        }
+
+        var authState = await AuthStateProvider.GetAuthenticationStateAsync();
+        _userId = authState.User.FindFirstValue(ClaimTypes.NameIdentifier);
+        await LoadChannelAsync();
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+        {
+            _tvPlayerModule = await JS.InvokeAsync<IJSObjectReference>("import", "./js/tv-player.js");
+        }
+    }
+
+    private async Task LoadChannelAsync()
+    {
+        _isLoading = true;
+        _loadError = null;
+
+        try
+        {
+            if (string.IsNullOrWhiteSpace(_userId))
+            {
+                _channel = null;
+                _loadError = "Unable to resolve your creator account. Please sign in again.";
+                return;
+            }
+
+            _channel = await ChannelStudioService.GetChannelForEditorAsync(ChannelId, _userId);
+            if (_channel is null)
+            {
+                _orderedSlots = [];
+                _broadcastState = null;
+                return;
+            }
+
+            _orderedSlots = _channel.Slots
+                .OrderBy(s => s.StartSecondOfDay)
+                .ThenBy(s => s.SortOrder)
+                .ToList();
+
+            RefreshLibraryVideos();
+            RefreshLiveStatus();
+        }
+        catch (Exception ex)
+        {
+            _channel = null;
+            _loadError = $"Unable to load channel: {ex.Message}";
+        }
+        finally
+        {
+            _isLoading = false;
+        }
+    }
+
+    private void RefreshLiveStatus()
+    {
+        if (_channel is null)
+        {
+            _broadcastState = null;
+            return;
+        }
+
+        _broadcastState = ScheduleEngine.GetBroadcastState(_channel, _orderedSlots, DateTimeOffset.UtcNow);
+    }
+
+    private void RefreshLibraryVideos()
+    {
+        var seen = new HashSet<Guid>();
+        var merged = new List<VideoItem>();
+
+        foreach (var video in _importedVideos)
+        {
+            if (seen.Add(video.Id))
+            {
+                merged.Add(video);
+            }
+        }
+
+        foreach (var slot in _orderedSlots)
+        {
+            if (slot.VideoItem is not null && seen.Add(slot.VideoItem.Id))
+            {
+                merged.Add(slot.VideoItem);
+            }
+        }
+
+        _libraryVideos = merged;
+
+        if (_libraryVideos.Count > 0 && !_libraryVideos.Any(v => v.Id == _singleSlotForm.VideoItemId))
+        {
+            _singleSlotForm.VideoItemId = _libraryVideos[0].Id;
+            SyncSingleSlotDuration();
+        }
+    }
+
+    private async Task ImportFromYouTubeAsync()
+    {
+        _isImporting = true;
+        _importError = null;
+        _statusBanner = null;
+        _importSkippedCount = 0;
+
+        try
+        {
+            var result = await YouTubeImportService.ImportFromUrlAsync(_importForm.UrlOrId);
+            if (!result.Success || result.Videos.Count == 0)
+            {
+                _importError = result.ErrorMessage ?? "No playable videos could be imported from that link.";
+                return;
+            }
+
+            var saved = await ChannelStudioService.UpsertImportedVideosAsync(result.Videos, result.PlaylistId);
+            ApplyImportedVideos(saved, result.SourceTitle, result.SkippedCount);
+            _statusBanner = $"Imported {saved.Count} video(s) from \"{result.SourceTitle}\".";
+        }
+        catch (Exception)
+        {
+            _importError = "Unexpected error while importing from YouTube. Please verify the link and try again.";
+        }
+        finally
+        {
+            _isImporting = false;
+        }
+    }
+
+    private async Task LoadSampleMoviesAsync()
+    {
+        _isImporting = true;
+        _importError = null;
+        _statusBanner = null;
+        _importSkippedCount = 0;
+
+        try
+        {
+            var saved = await ChannelStudioService.UpsertImportedVideosAsync(
+                SampleOpenMovieDtos,
+                "PL_BLENDER_OPEN_MOVIES");
+            ApplyImportedVideos(saved, "Blender Foundation Open-Movies", skippedCount: 0);
+            _statusBanner = $"Loaded {saved.Count} Blender Foundation open-movie clip(s) into the importer.";
+        }
+        catch (Exception)
+        {
+            _importError = "Unable to load sample videos right now.";
+        }
+        finally
+        {
+            _isImporting = false;
+        }
+    }
+
+    private void ApplyImportedVideos(IReadOnlyList<VideoItem> saved, string sourceTitle, int skippedCount)
+    {
+        _importedVideos = saved.ToList();
+        _importSourceTitle = sourceTitle;
+        _importSkippedCount = skippedCount;
+
+        RefreshLibraryVideos();
+        if (_importedVideos.Count > 0)
+        {
+            _singleSlotForm.VideoItemId = _importedVideos[0].Id;
+            SyncSingleSlotDuration();
+            _singleSlotEditContext.NotifyFieldChanged(_singleSlotEditContext.Field(nameof(SingleSlotFormModel.VideoItemId)));
+        }
+    }
+
+    private async Task ScheduleBlockAsync()
+    {
+        if (string.IsNullOrWhiteSpace(_userId))
+        {
+            return;
+        }
+
+        _blockError = null;
+        _statusBanner = null;
+        _errorBanner = null;
+
+        if (_importedVideos.Count == 0)
+        {
+            _blockError = "Import or load videos in Step 1 before scheduling a playlist block.";
+            return;
+        }
+
+        if (!TryParseTimeToSeconds(_blockForm.StartTime, out var startSecondOfDay))
+        {
+            _blockError = "Enter a valid start time (HH:mm or HH:mm:ss).";
+            return;
+        }
+
+        _isSchedulingBlock = true;
+        try
+        {
+            var videoIds = _importedVideos.Select(v => v.Id).ToList();
+            var (success, error, scheduledCount) = await ChannelStudioService.SchedulePlaylistBlockAsync(
+                ChannelId,
+                _userId,
+                videoIds,
+                startSecondOfDay,
+                _blockForm.DaysOfWeekMask,
+                _blockForm.ReplaceOverlaps);
+
+            if (!success)
+            {
+                _blockError = error ?? "Unable to schedule playlist block.";
+                return;
+            }
+
+            await LoadChannelAsync();
+            _statusBanner = $"Scheduled {scheduledCount} sequential slot(s) starting at {FormatTimeOfDay(startSecondOfDay)} ({_blockForm.DaysOfWeekMask.ToShortLabel()}).";
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or UnauthorizedAccessException)
+        {
+            _blockError = ex.Message;
+        }
+        catch (Exception)
+        {
+            _blockError = "Unable to schedule playlist block right now.";
+        }
+        finally
+        {
+            _isSchedulingBlock = false;
+        }
+    }
+
+    private async Task AddSingleSlotAsync()
+    {
+        if (string.IsNullOrWhiteSpace(_userId))
+        {
+            return;
+        }
+
+        _singleSlotError = null;
+        _statusBanner = null;
+        _errorBanner = null;
+        _isAddingSlot = true;
+
+        try
+        {
+            var (success, error) = await ChannelStudioService.AddSingleSlotAsync(
+                ChannelId,
+                _userId,
+                _singleSlotForm,
+                _singleSlotForm.ReplaceOverlaps);
+
+            if (!success)
+            {
+                _singleSlotError = error ?? "Unable to add broadcast slot.";
+                return;
+            }
+
+            await LoadChannelAsync();
+            _statusBanner = $"Added single slot at {_singleSlotForm.StartTime} ({_singleSlotForm.DaysOfWeekMask.ToShortLabel()}).";
+            _singleSlotForm.CustomTitle = null;
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or UnauthorizedAccessException)
+        {
+            _singleSlotError = ex.Message;
+        }
+        catch (Exception)
+        {
+            _singleSlotError = "Unable to add slot right now.";
+        }
+        finally
+        {
+            _isAddingSlot = false;
+        }
+    }
+
+    private async Task DeleteSlotAsync(Guid slotId)
+    {
+        if (string.IsNullOrWhiteSpace(_userId))
+        {
+            return;
+        }
+
+        _statusBanner = null;
+        _errorBanner = null;
+
+        try
+        {
+            await ChannelStudioService.DeleteSlotAsync(ChannelId, slotId, _userId);
+            await LoadChannelAsync();
+            _statusBanner = "Removed broadcast slot from schedule.";
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or UnauthorizedAccessException)
+        {
+            _errorBanner = ex.Message;
+        }
+        catch (Exception)
+        {
+            _errorBanner = "Unable to delete slot right now.";
+        }
+    }
+
+    private async Task OpenClearDialogAsync()
+    {
+        if (_tvPlayerModule is not null)
+        {
+            await _tvPlayerModule.InvokeVoidAsync("openModalDialog", _clearDialogRef);
+        }
+    }
+
+    private async Task CloseClearDialogAsync()
+    {
+        if (_tvPlayerModule is not null)
+        {
+            await _tvPlayerModule.InvokeVoidAsync("closeModalDialog", _clearDialogRef);
+        }
+    }
+
+    private async Task ConfirmClearScheduleAsync()
+    {
+        if (string.IsNullOrWhiteSpace(_userId))
+        {
+            return;
+        }
+
+        _isClearing = true;
+        _statusBanner = null;
+        _errorBanner = null;
+
+        try
+        {
+            await ChannelStudioService.ClearChannelScheduleAsync(ChannelId, _userId);
+            await CloseClearDialogAsync();
+            await LoadChannelAsync();
+            _statusBanner = "Cleared all broadcast slots for this channel.";
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or UnauthorizedAccessException)
+        {
+            _errorBanner = ex.Message;
+            await CloseClearDialogAsync();
+        }
+        catch (Exception)
+        {
+            _errorBanner = "Unable to clear the channel schedule right now.";
+            await CloseClearDialogAsync();
+        }
+        finally
+        {
+            _isClearing = false;
+        }
+    }
+
+    private void OnBlockStartTimeChanged(ChangeEventArgs args)
+    {
+        _blockForm.StartTime = args.Value?.ToString() ?? string.Empty;
+        _blockEditContext.NotifyFieldChanged(_blockEditContext.Field(nameof(ScheduleBlockFormModel.StartTime)));
+    }
+
+    private void UpdateBlockDaysMask(DaysOfWeekMask newMask)
+    {
+        _blockForm.DaysOfWeekMask = newMask;
+        _blockEditContext.NotifyFieldChanged(_blockEditContext.Field(nameof(ScheduleBlockFormModel.DaysOfWeekMask)));
+    }
+
+    private void OnSingleSlotVideoChanged(ChangeEventArgs args)
+    {
+        _singleSlotForm.VideoItemId = Guid.TryParse(args.Value?.ToString(), out var parsedId)
+            ? parsedId
+            : Guid.Empty;
+        SyncSingleSlotDuration();
+        _singleSlotEditContext.NotifyFieldChanged(_singleSlotEditContext.Field(nameof(SingleSlotFormModel.VideoItemId)));
+        _singleSlotEditContext.NotifyFieldChanged(_singleSlotEditContext.Field(nameof(SingleSlotFormModel.DurationSeconds)));
+    }
+
+    private void OnSingleSlotStartTimeChanged(ChangeEventArgs args)
+    {
+        _singleSlotForm.StartTime = args.Value?.ToString() ?? string.Empty;
+        _singleSlotEditContext.NotifyFieldChanged(_singleSlotEditContext.Field(nameof(SingleSlotFormModel.StartTime)));
+    }
+
+    private void OnSingleSlotCustomDurationChanged(ChangeEventArgs args)
+    {
+        var raw = args.Value?.ToString();
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            _singleSlotCustomDuration = null;
+        }
+        else if (int.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed))
+        {
+            _singleSlotCustomDuration = parsed;
+        }
+
+        SyncSingleSlotDuration();
+        _singleSlotEditContext.NotifyFieldChanged(_singleSlotEditContext.Field(nameof(SingleSlotFormModel.DurationSeconds)));
+    }
+
+    private void UpdateSingleSlotDaysMask(DaysOfWeekMask newMask)
+    {
+        _singleSlotForm.DaysOfWeekMask = newMask;
+        _singleSlotEditContext.NotifyFieldChanged(_singleSlotEditContext.Field(nameof(SingleSlotFormModel.DaysOfWeekMask)));
+    }
+
+    private void SyncSingleSlotDuration()
+    {
+        if (_singleSlotCustomDuration.HasValue)
+        {
+            _singleSlotForm.DurationSeconds = _singleSlotCustomDuration.Value;
+            return;
+        }
+
+        var selectedVideo = _libraryVideos.FirstOrDefault(v => v.Id == _singleSlotForm.VideoItemId);
+        _singleSlotForm.DurationSeconds = selectedVideo?.DurationSeconds ?? 0;
+    }
+
+    private string GetDefaultDurationPlaceholder()
+    {
+        var selectedVideo = _libraryVideos.FirstOrDefault(v => v.Id == _singleSlotForm.VideoItemId);
+        return selectedVideo is not null
+            ? $"{selectedVideo.DurationSeconds}s"
+            : "Auto";
+    }
+
+    private RenderFragment RenderDayMaskSelector(
+        string groupId,
+        DaysOfWeekMask currentMask,
+        Action<DaysOfWeekMask> onMaskChanged) => __builder =>
+    {
+        <fieldset class="space-y-2">
+            <legend class="text-sm font-medium text-zinc-200">Broadcast Days</legend>
+
+            <div class="flex flex-wrap gap-2" role="group" aria-label="Broadcast day presets">
+                @foreach (var preset in DayPresets)
+                {
+                    var isActive = currentMask == preset.Mask;
+                    <button type="button"
+                            id="@($"{groupId}-preset-{preset.Label.Replace(" ", "-", StringComparison.Ordinal).ToLowerInvariant()}")"
+                            aria-pressed="@(isActive ? "true" : "false")"
+                            @onclick="() => onMaskChanged(preset.Mask)"
+                            class="@GetDayButtonClass(isActive)">
+                        @preset.Label
+                    </button>
+                }
+            </div>
+
+            <div class="flex flex-wrap gap-1.5" role="group" aria-label="Individual days of the week">
+                @foreach (var entry in IndividualDays)
+                {
+                    var isChecked = currentMask.HasFlag(entry.Day);
+                    <button type="button"
+                            id="@($"{groupId}-{entry.ShortLabel.ToLowerInvariant()}")"
+                            aria-pressed="@(isChecked ? "true" : "false")"
+                            @onclick="() => onMaskChanged(currentMask ^ entry.Day)"
+                            class="@GetDayButtonClass(isChecked)">
+                        @entry.ShortLabel
+                    </button>
+                }
+            </div>
+        </fieldset>
+    };
+
+    private static string GetDayButtonClass(bool active) => active
+        ? "min-h-9 rounded-lg border border-emerald-400/60 bg-emerald-500/20 px-3 py-1.5 text-xs font-semibold text-emerald-200 transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-400"
+        : "min-h-9 rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-1.5 text-xs font-medium text-zinc-400 transition hover:border-zinc-600 hover:text-zinc-200 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-400";
+
+    private static bool TryParseTimeToSeconds(string? value, out int secondsOfDay)
+    {
+        secondsOfDay = 0;
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return false;
+        }
+
+        string[] formats = ["HH:mm", "HH:mm:ss", "H:mm", "H:mm:ss"];
+        if (TimeOnly.TryParseExact(value.Trim(), formats, CultureInfo.InvariantCulture, DateTimeStyles.None, out var parsed))
+        {
+            secondsOfDay = (int)parsed.ToTimeSpan().TotalSeconds;
+            return true;
+        }
+
+        return false;
+    }
+
+    private static string FormatTimeOfDay(int totalSeconds)
+    {
+        var wrapped = ((totalSeconds % SecondsPerDay) + SecondsPerDay) % SecondsPerDay;
+        var time = TimeOnly.FromTimeSpan(TimeSpan.FromSeconds(wrapped));
+        return time.ToString("HH:mm:ss", CultureInfo.InvariantCulture);
+    }
+
+    private static string FormatDuration(int totalSeconds)
+    {
+        var clamped = Math.Max(0, totalSeconds);
+        var span = TimeSpan.FromSeconds(clamped);
+        return span.TotalHours >= 1
+            ? $"{(int)span.TotalHours:D2}:{span.Minutes:D2}:{span.Seconds:D2}"
+            : $"{span.Minutes:D2}:{span.Seconds:D2}";
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_tvPlayerModule is not null)
+        {
+            try
+            {
+                await _tvPlayerModule.DisposeAsync();
+            }
+            catch (JSDisconnectedException)
+            {
+                // Ignore JS interop disposal errors after circuit disconnect.
+            }
+        }
+    }
+}

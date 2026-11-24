@@ -1,0 +1,142 @@
+@page "/account/login"
+@using LumexUI
+@using LumexUI.Common
+@using Microsoft.AspNetCore.Components.Forms
+@using Microsoft.AspNetCore.Components.Web
+
+<PageTitle>Sign in — SchedulerTzy</PageTitle>
+
+<main class="mx-auto flex min-h-[calc(100vh-4rem)] max-w-md flex-col justify-center px-4 py-10 sm:px-6">
+    <div class="rounded-2xl border border-zinc-800 bg-zinc-900/90 p-6 shadow-2xl sm:p-8">
+        <header class="mb-6 space-y-1.5">
+            <p class="text-xs font-semibold tracking-widest text-emerald-400 uppercase">SchedulerTzy Studio</p>
+            <h1 class="text-2xl font-bold tracking-tight text-zinc-50">Sign in to your studio</h1>
+            <p class="text-sm text-zinc-400">Manage your live broadcast channels and 24/7 playlists.</p>
+        </header>
+
+        @if (string.Equals(Error, "invalid", StringComparison.OrdinalIgnoreCase))
+        {
+            <div role="alert" class="mb-5 rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-sm text-rose-200">
+                Invalid email or password. Please check your credentials and try again.
+            </div>
+        }
+
+        <form method="post" action="/account/perform-login" class="space-y-4">
+            <AntiforgeryToken />
+
+            <input type="hidden" name="returnUrl" value="@(SafeReturnUrl ?? string.Empty)" />
+
+            <div class="space-y-1.5">
+                <label for="login-email" class="block text-sm font-medium text-zinc-200">Email</label>
+                <input id="login-email"
+                       name="email"
+                       type="email"
+                       autocomplete="username"
+                       autocorrect="off"
+                       autocapitalize="none"
+                       spellcheck="false"
+                       enterkeyhint="next"
+                       required
+                       placeholder="creator@example.com"
+                       class="min-h-12 w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3.5 py-2.5 text-base text-zinc-100 placeholder-zinc-500 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-400" />
+            </div>
+
+            <div class="space-y-1.5">
+                <label for="login-password" class="block text-sm font-medium text-zinc-200">Password</label>
+                <div class="flex items-stretch gap-2">
+                    <input id="login-password"
+                           name="password"
+                           type="password"
+                           autocomplete="current-password"
+                           enterkeyhint="done"
+                           required
+                           class="min-h-12 min-w-0 flex-1 rounded-xl border border-zinc-700 bg-zinc-950 px-3.5 py-2.5 text-base text-zinc-100 placeholder-zinc-500 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-400" />
+                    <button id="toggle-login-password"
+                            type="button"
+                            aria-pressed="false"
+                            aria-label="Show password"
+                            aria-controls="login-password"
+                            aria-describedby="login-password-toggle-warning"
+                            class="min-h-12 shrink-0 rounded-xl border border-zinc-700 bg-zinc-800 px-3.5 text-sm font-medium text-zinc-200 transition hover:bg-zinc-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-400">
+                        Show
+                    </button>
+                </div>
+                <span id="login-password-toggle-warning" class="sr-only">
+                    Warning: this will display your password on the screen.
+                </span>
+            </div>
+
+            <div class="flex items-center gap-2.5 pt-1">
+                <input id="login-remember"
+                       name="rememberMe"
+                       type="checkbox"
+                       value="true"
+                       class="h-4 w-4 rounded border-zinc-600 bg-zinc-950 accent-emerald-500 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-400" />
+                <label for="login-remember" class="text-sm text-zinc-300 select-none">Keep me signed in</label>
+            </div>
+
+            <button type="submit"
+                    class="min-h-12 w-full rounded-xl bg-emerald-500 px-4 py-3 text-base font-semibold text-zinc-950 shadow-sm transition hover:bg-emerald-400 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-300">
+                Sign in
+            </button>
+        </form>
+
+        <p class="mt-6 text-center text-sm text-zinc-400">
+            New to SchedulerTzy Studio?
+            <a href="/account/register"
+               data-enhance-nav="false"
+               class="font-medium text-emerald-400 underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-400">
+                Create an account
+            </a>
+        </p>
+    </div>
+</main>
+
+<script>
+    (() => {
+        const bindLoginPasswordToggle = () => {
+            const passwordInput = document.getElementById('login-password');
+            const toggleButton = document.getElementById('toggle-login-password');
+            if (!passwordInput || !toggleButton || toggleButton.dataset.bound === 'true') {
+                return;
+            }
+
+            toggleButton.dataset.bound = 'true';
+            toggleButton.addEventListener('click', () => {
+                const isRevealed = passwordInput.type === 'text';
+                passwordInput.type = isRevealed ? 'password' : 'text';
+                toggleButton.setAttribute('aria-pressed', String(!isRevealed));
+                toggleButton.setAttribute('aria-label', isRevealed ? 'Show password' : 'Hide password');
+                toggleButton.textContent = isRevealed ? 'Show' : 'Hide';
+            });
+        };
+
+        if (document.readyState === 'loading') {
+            document.addEventListener('DOMContentLoaded', bindLoginPasswordToggle);
+        } else {
+            bindLoginPasswordToggle();
+        }
+
+        if (window.Blazor && !window.__schedulerTzyLoginEnhancedBound) {
+            window.__schedulerTzyLoginEnhancedBound = true;
+            window.Blazor.addEventListener('enhancedload', bindLoginPasswordToggle);
+        }
+    })();
+</script>
+
+@code {
+    [SupplyParameterFromQuery(Name = "error")]
+    public string? Error { get; set; }
+
+    [SupplyParameterFromQuery(Name = "returnUrl")]
+    public string? ReturnUrl { get; set; }
+
+    private string? SafeReturnUrl =>
+        !string.IsNullOrWhiteSpace(ReturnUrl)
+        && ReturnUrl.StartsWith('/')
+        && !ReturnUrl.StartsWith("//", StringComparison.Ordinal)
+        && !ReturnUrl.StartsWith("/\\", StringComparison.Ordinal)
+        && Uri.IsWellFormedUriString(ReturnUrl, UriKind.Relative)
+            ? ReturnUrl
+            : null;
+}

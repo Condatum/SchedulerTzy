@@ -1,0 +1,152 @@
+@page "/account/register"
+@using LumexUI
+@using LumexUI.Common
+@using Microsoft.AspNetCore.Components.Forms
+@using Microsoft.AspNetCore.Components.Web
+
+<PageTitle>Create account — SchedulerTzy</PageTitle>
+
+<main class="mx-auto flex min-h-[calc(100vh-4rem)] max-w-md flex-col justify-center px-4 py-10 sm:px-6">
+    <div class="rounded-2xl border border-zinc-800 bg-zinc-900/90 p-6 shadow-2xl sm:p-8">
+        <header class="mb-6 space-y-1.5">
+            <p class="text-xs font-semibold tracking-widest text-emerald-400 uppercase">SchedulerTzy Studio</p>
+            <h1 class="text-2xl font-bold tracking-tight text-zinc-50">Create your creator account</h1>
+            <p class="text-sm text-zinc-400">Launch your own 24/7 programmed TV network in minutes.</p>
+        </header>
+
+        @if (!string.IsNullOrWhiteSpace(Error))
+        {
+            <div role="alert" class="mb-5 rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-sm text-rose-200">
+                @Error
+            </div>
+        }
+
+        <form method="post" action="/account/perform-register" class="space-y-4">
+            <AntiforgeryToken />
+
+            <div class="space-y-1.5">
+                <label for="signup-name" class="block text-sm font-medium text-zinc-200">Display name</label>
+                <input id="signup-name"
+                       name="displayName"
+                       type="text"
+                       autocomplete="name"
+                       enterkeyhint="next"
+                       required
+                       placeholder="Alex Rivera"
+                       class="min-h-12 w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3.5 py-2.5 text-base text-zinc-100 placeholder-zinc-500 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-400" />
+            </div>
+
+            <div class="space-y-1.5">
+                <label for="signup-email" class="block text-sm font-medium text-zinc-200">Email</label>
+                <input id="signup-email"
+                       name="email"
+                       type="email"
+                       autocomplete="username"
+                       autocorrect="off"
+                       autocapitalize="none"
+                       spellcheck="false"
+                       enterkeyhint="next"
+                       required
+                       placeholder="creator@example.com"
+                       class="min-h-12 w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3.5 py-2.5 text-base text-zinc-100 placeholder-zinc-500 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-400" />
+            </div>
+
+            <div class="space-y-1.5">
+                <label for="signup-password" class="block text-sm font-medium text-zinc-200">Password</label>
+                <div class="flex items-stretch gap-2">
+                    <input id="signup-password"
+                           name="password"
+                           type="password"
+                           autocomplete="new-password"
+                           minlength="8"
+                           pattern="(?=.*\d).{8,}"
+                           enterkeyhint="done"
+                           aria-describedby="signup-password-constraints"
+                           required
+                           class="min-h-12 min-w-0 flex-1 rounded-xl border border-zinc-700 bg-zinc-950 px-3.5 py-2.5 text-base text-zinc-100 placeholder-zinc-500 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-400" />
+                    <button id="toggle-signup-password"
+                            type="button"
+                            aria-pressed="false"
+                            aria-label="Show password"
+                            aria-controls="signup-password"
+                            aria-describedby="signup-password-toggle-warning"
+                            class="min-h-12 shrink-0 rounded-xl border border-zinc-700 bg-zinc-800 px-3.5 text-sm font-medium text-zinc-200 transition hover:bg-zinc-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-400">
+                        Show
+                    </button>
+                </div>
+                <span id="signup-password-toggle-warning" class="sr-only">
+                    Warning: this will display your password on the screen.
+                </span>
+                <p id="signup-password-constraints" class="text-xs text-zinc-400">
+                    At least 8 characters including a number
+                </p>
+            </div>
+
+            <button type="submit"
+                    class="min-h-12 w-full rounded-xl bg-emerald-500 px-4 py-3 text-base font-semibold text-zinc-950 shadow-sm transition hover:bg-emerald-400 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-300">
+                Create account
+            </button>
+        </form>
+
+        <p class="mt-6 text-center text-sm text-zinc-400">
+            Already have an account?
+            <a href="/account/login"
+               data-enhance-nav="false"
+               class="font-medium text-emerald-400 underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-400">
+                Sign in
+            </a>
+        </p>
+    </div>
+</main>
+
+<script>
+    (() => {
+        const bindSignupControls = () => {
+            const passwordInput = document.getElementById('signup-password');
+            const toggleButton = document.getElementById('toggle-signup-password');
+
+            if (passwordInput && passwordInput.dataset.validationBound !== 'true') {
+                passwordInput.dataset.validationBound = 'true';
+                passwordInput.addEventListener('invalid', () => {
+                    if (passwordInput.validity.valueMissing) {
+                        passwordInput.setCustomValidity('Please enter a password.');
+                    } else if (passwordInput.validity.tooShort || passwordInput.validity.patternMismatch) {
+                        passwordInput.setCustomValidity('At least 8 characters including a number.');
+                    } else {
+                        passwordInput.setCustomValidity('');
+                    }
+                });
+                passwordInput.addEventListener('input', () => {
+                    passwordInput.setCustomValidity('');
+                });
+            }
+
+            if (passwordInput && toggleButton && toggleButton.dataset.bound !== 'true') {
+                toggleButton.dataset.bound = 'true';
+                toggleButton.addEventListener('click', () => {
+                    const isRevealed = passwordInput.type === 'text';
+                    passwordInput.type = isRevealed ? 'password' : 'text';
+                    toggleButton.setAttribute('aria-pressed', String(!isRevealed));
+                    toggleButton.setAttribute('aria-label', isRevealed ? 'Show password' : 'Hide password');
+                    toggleButton.textContent = isRevealed ? 'Show' : 'Hide';
+                });
+            }
+        };
+
+        if (document.readyState === 'loading') {
+            document.addEventListener('DOMContentLoaded', bindSignupControls);
+        } else {
+            bindSignupControls();
+        }
+
+        if (window.Blazor && !window.__schedulerTzyRegisterEnhancedBound) {
+            window.__schedulerTzyRegisterEnhancedBound = true;
+            window.Blazor.addEventListener('enhancedload', bindSignupControls);
+        }
+    })();
+</script>
+
+@code {
+    [SupplyParameterFromQuery(Name = "error")]
+    public string? Error { get; set; }
+}
