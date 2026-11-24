@@ -109,8 +109,15 @@
 
         @if (!string.IsNullOrWhiteSpace(_statusBanner))
         {
-            <div role="status" class="mb-6 rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-200">
-                @_statusBanner
+            <div role="status" class="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-200">
+                <span>@_statusBanner</span>
+                @if (_showWatchLiveBannerLink)
+                {
+                    <a href="/watch/@_channel.Slug"
+                       class="inline-flex min-h-9 items-center gap-1 rounded-lg bg-emerald-500 px-3.5 py-1.5 text-xs font-semibold text-zinc-950 transition hover:bg-emerald-400 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-300">
+                        Watch Live Now &rarr;
+                    </a>
+                }
             </div>
         }
 
@@ -133,28 +140,40 @@
                     </LumexCardHeader>
 
                     <LumexCardBody Class="space-y-4 py-4">
-                        <EditForm EditContext="_importEditContext" OnValidSubmit="ImportFromYouTubeAsync" class="space-y-3">
+                        <EditForm EditContext="_importEditContext" OnValidSubmit="ImportAndPlayNowAsync" aria-labelledby="panel-a-heading" class="space-y-3">
                             <FluentValidationValidator />
 
                             <div class="space-y-1.5">
                                 <label for="yt-import-url" class="block text-sm font-medium text-zinc-200">
                                     YouTube Playlist URL, Video URL, or ID
                                 </label>
-                                <div class="flex flex-col gap-2 sm:flex-row">
-                                    <input id="yt-import-url"
-                                           type="text"
-                                           inputmode="url"
-                                           autocorrect="off"
-                                           autocapitalize="none"
-                                           spellcheck="false"
-                                           placeholder="https://www.youtube.com/playlist?list=PL..."
-                                           @bind="_importForm.UrlOrId"
-                                           class="min-h-12 min-w-0 flex-1 rounded-xl border border-zinc-700 bg-zinc-950 px-3.5 py-2.5 text-base text-zinc-100 placeholder-zinc-500 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-400" />
-                                    <LumexButton Type="ButtonType.Submit"
-                                                 Color="ThemeColor.Primary"
-                                                 Disabled="_isImporting">
-                                        @(_isImporting ? "Fetching..." : "Fetch from YouTube")
-                                    </LumexButton>
+                                <input id="yt-import-url"
+                                       name="urlOrId"
+                                       type="text"
+                                       inputmode="url"
+                                       autocorrect="off"
+                                       autocapitalize="none"
+                                       spellcheck="false"
+                                       aria-describedby="yt-import-help"
+                                       placeholder="https://www.youtube.com/playlist?list=PL..."
+                                       @bind="_importForm.UrlOrId"
+                                       @bind:event="oninput"
+                                       class="min-h-12 w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3.5 py-2.5 text-base text-zinc-100 placeholder-zinc-500 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-400" />
+                                <p id="yt-import-help" class="text-xs text-zinc-400">
+                                    Supports YouTube playlists (<span class="font-mono">PL</span>, <span class="font-mono">OLAK5uy_</span>, <span class="font-mono">RDCLAK5uy_</span>, <span class="font-mono">UU</span>), videos, Shorts, or raw IDs.
+                                </p>
+                                <div class="flex flex-wrap gap-2 pt-1">
+                                    <button type="submit"
+                                            disabled="@_isImporting"
+                                            class="inline-flex min-h-12 flex-1 items-center justify-center rounded-xl bg-emerald-500 px-4 py-2.5 text-sm font-semibold text-zinc-950 transition hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-300">
+                                        @(_isImporting ? "Importing & Airing..." : "Import & Play Now (24/7)")
+                                    </button>
+                                    <button type="button"
+                                            disabled="@_isImporting"
+                                            @onclick="ImportPreviewOnlyAsync"
+                                            class="inline-flex min-h-12 items-center justify-center rounded-xl border border-zinc-700 bg-zinc-800 px-4 py-2.5 text-sm font-medium text-zinc-100 transition hover:bg-zinc-700 disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-400">
+                                        Fetch to Library Only
+                                    </button>
                                 </div>
                                 <ValidationMessage For="() => _importForm.UrlOrId" class="text-xs text-rose-400" />
                             </div>
@@ -215,6 +234,35 @@
                                 </ul>
                             </div>
                         }
+                        else if (_libraryVideos.Count > 0)
+                        {
+                            <div class="space-y-2.5">
+                                <div class="flex flex-wrap items-center justify-between gap-2 text-xs text-zinc-400">
+                                    <span class="font-semibold text-zinc-200">
+                                        Saved Media Library (@_libraryVideos.Count video(s))
+                                    </span>
+                                    <span class="text-emerald-400">Ready for Step 2A &amp; 2B</span>
+                                </div>
+
+                                <ul class="max-h-56 space-y-2 overflow-y-auto pr-1">
+                                    @foreach (var video in _libraryVideos.Take(20))
+                                    {
+                                        <li class="flex items-center gap-3 rounded-xl border border-zinc-800 bg-zinc-950/80 p-2">
+                                            <img src="@video.ThumbnailUrl"
+                                                 alt=""
+                                                 class="h-11 w-20 shrink-0 rounded-lg bg-zinc-800 object-cover" />
+                                            <div class="min-w-0 flex-1">
+                                                <p class="truncate text-sm font-medium text-zinc-100">@video.Title</p>
+                                                <p class="truncate text-xs text-zinc-400">@video.Author</p>
+                                            </div>
+                                            <span class="shrink-0 rounded-md bg-zinc-800 px-2 py-1 font-mono text-xs text-zinc-300">
+                                                @FormatDuration(video.DurationSeconds)
+                                            </span>
+                                        </li>
+                                    }
+                                </ul>
+                            </div>
+                        }
                         else
                         {
                             <p class="rounded-xl border border-dashed border-zinc-800 px-4 py-6 text-center text-sm text-zinc-500">
@@ -236,7 +284,7 @@
                     </LumexCardHeader>
 
                     <LumexCardBody Class="py-4">
-                        <EditForm EditContext="_blockEditContext" OnValidSubmit="ScheduleBlockAsync" class="space-y-4">
+                        <EditForm EditContext="_blockEditContext" OnValidSubmit="ScheduleBlockAsync" aria-labelledby="panel-b-heading" class="space-y-4">
                             <FluentValidationValidator />
 
                             @if (_blockEditContext.GetValidationMessages().Any())
@@ -257,14 +305,29 @@
                                 <label for="block-start-time" class="block text-sm font-medium text-zinc-200">
                                     Block Start Time (Channel Local)
                                 </label>
-                                <input id="block-start-time"
-                                       type="time"
-                                       required
-                                       value="@_blockForm.StartTime"
-                                       @onchange="OnBlockStartTimeChanged"
-                                       class="min-h-12 w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3.5 py-2.5 font-mono text-base text-zinc-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-400" />
+                                <div class="flex gap-2">
+                                    <input id="block-start-time"
+                                           name="blockStartTime"
+                                           type="time"
+                                           required
+                                           value="@_blockForm.StartTime"
+                                           @onchange="OnBlockStartTimeChanged"
+                                           class="min-h-12 min-w-0 flex-1 rounded-xl border border-zinc-700 bg-zinc-950 px-3.5 py-2.5 font-mono text-base text-zinc-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-400" />
+                                    <button type="button"
+                                            @onclick="SetBlockStartTimeToNow"
+                                            class="min-h-12 shrink-0 rounded-xl border border-zinc-700 bg-zinc-800 px-3.5 py-2 text-xs font-semibold text-zinc-100 transition hover:bg-zinc-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-400">
+                                        Set to Now
+                                    </button>
+                                </div>
                                 <p class="text-xs text-zinc-400">
-                                    Packs all @_importedVideos.Count imported video(s) back-to-back starting at this wall-clock time.
+                                    @if (_importedVideos.Count > 0)
+                                    {
+                                        <span>Packs all @_importedVideos.Count imported video(s) back-to-back starting at this wall-clock time.</span>
+                                    }
+                                    else
+                                    {
+                                        <span>Packs all @_libraryVideos.Count saved library video(s) back-to-back starting at this wall-clock time.</span>
+                                    }
                                 </p>
                                 <ValidationMessage For="() => _blockForm.StartTime" class="text-xs text-rose-400" />
                             </div>
@@ -275,23 +338,36 @@
                                 mask => UpdateBlockDaysMask(mask))
                             <ValidationMessage For="() => _blockForm.DaysOfWeekMask" class="text-xs text-rose-400" />
 
-                            <div class="flex items-center gap-2.5">
-                                <input id="block-replace-overlaps"
-                                       type="checkbox"
-                                       @bind="_blockForm.ReplaceOverlaps"
-                                       class="h-4 w-4 rounded border-zinc-600 bg-zinc-950 accent-emerald-500 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-400" />
-                                <label for="block-replace-overlaps" class="text-sm text-zinc-300 select-none">
-                                    Replace overlapping slots automatically
-                                </label>
+                            <div class="space-y-2.5">
+                                <div class="flex items-center gap-2.5">
+                                    <input id="block-loop-day"
+                                           name="loopToFillDay"
+                                           type="checkbox"
+                                           @bind="_blockForm.LoopToFillDay"
+                                           class="h-4 w-4 rounded border-zinc-600 bg-zinc-950 accent-emerald-500 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-400" />
+                                    <label for="block-loop-day" class="text-sm text-zinc-300 select-none">
+                                        Loop playlist to fill 24-hour broadcast day
+                                    </label>
+                                </div>
+
+                                <div class="flex items-center gap-2.5">
+                                    <input id="block-replace-overlaps"
+                                           name="blockReplaceOverlaps"
+                                           type="checkbox"
+                                           @bind="_blockForm.ReplaceOverlaps"
+                                           class="h-4 w-4 rounded border-zinc-600 bg-zinc-950 accent-emerald-500 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-400" />
+                                    <label for="block-replace-overlaps" class="text-sm text-zinc-300 select-none">
+                                        Replace overlapping slots automatically
+                                    </label>
+                                </div>
                             </div>
 
                             <div class="pt-1">
-                                <LumexButton Type="ButtonType.Submit"
-                                             Color="ThemeColor.Primary"
-                                             FullWidth="true"
-                                             Disabled="_isSchedulingBlock">
+                                <button type="submit"
+                                        disabled="@_isSchedulingBlock"
+                                        class="inline-flex min-h-12 w-full items-center justify-center rounded-xl bg-emerald-500 px-4 py-2.5 text-sm font-semibold text-zinc-950 transition hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-300">
                                     @(_isSchedulingBlock ? "Scheduling Playlist..." : "Schedule Playlist Block")
-                                </LumexButton>
+                                </button>
                             </div>
                         </EditForm>
                     </LumexCardBody>
@@ -406,11 +482,11 @@
                                         </label>
                                     </div>
 
-                                    <LumexButton Type="ButtonType.Submit"
-                                                 Color="ThemeColor.Primary"
-                                                 Disabled="_isAddingSlot">
+                                    <button type="submit"
+                                            disabled="@_isAddingSlot"
+                                            class="inline-flex min-h-12 items-center justify-center rounded-xl bg-emerald-500 px-5 py-2.5 text-sm font-semibold text-zinc-950 transition hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-300">
                                         @(_isAddingSlot ? "Adding Slot..." : "Add Slot")
-                                    </LumexButton>
+                                    </button>
                                 </div>
                             </div>
                         </EditForm>
@@ -610,6 +686,12 @@
     [Parameter]
     public Guid ChannelId { get; set; }
 
+    [SupplyParameterFromQuery(Name = "importError")]
+    public string? ImportErrorQuery { get; set; }
+
+    [SupplyParameterFromQuery(Name = "importUrl")]
+    public string? ImportUrlQuery { get; set; }
+
     private ElementReference _clearDialogRef;
     private IJSObjectReference? _tvPlayerModule;
 
@@ -619,6 +701,7 @@
     private BroadcastState? _broadcastState;
     private List<ScheduleSlot> _orderedSlots = [];
     private List<VideoItem> _importedVideos = [];
+    private List<VideoItem> _recentLibraryVideos = [];
     private List<VideoItem> _libraryVideos = [];
 
     private bool _isLoading = true;
@@ -626,6 +709,8 @@
     private bool _isSchedulingBlock;
     private bool _isAddingSlot;
     private bool _isClearing;
+    private bool _blockStartTimeInitialized;
+    private bool _showWatchLiveBannerLink;
 
     private string? _loadError;
     private string? _statusBanner;
@@ -659,13 +744,17 @@
         {
             _loadedChannelId = ChannelId;
             _importedVideos.Clear();
+            _recentLibraryVideos.Clear();
             _libraryVideos.Clear();
             _importSourceTitle = null;
             _importSkippedCount = 0;
             _statusBanner = null;
+            _showWatchLiveBannerLink = false;
             _errorBanner = null;
-            _importError = null;
+            _importError = string.IsNullOrWhiteSpace(ImportErrorQuery) ? null : ImportErrorQuery;
+            _importForm.UrlOrId = string.IsNullOrWhiteSpace(ImportUrlQuery) ? string.Empty : ImportUrlQuery;
             _blockError = null;
+            _blockStartTimeInitialized = false;
             _singleSlotError = null;
             _singleSlotCustomDuration = null;
             _singleSlotForm.VideoItemId = Guid.Empty;
@@ -712,8 +801,15 @@
                 .ThenBy(s => s.SortOrder)
                 .ToList();
 
+            _recentLibraryVideos = (await ChannelStudioService.GetRecentVideosAsync(50)).ToList();
             RefreshLibraryVideos();
             RefreshLiveStatus();
+
+            if (!_blockStartTimeInitialized && _broadcastState is not null)
+            {
+                _blockForm.StartTime = _broadcastState.ChannelLocalNow.ToString("HH:mm", CultureInfo.InvariantCulture);
+                _blockStartTimeInitialized = true;
+            }
         }
         catch (Exception ex)
         {
@@ -758,6 +854,14 @@
             }
         }
 
+        foreach (var recent in _recentLibraryVideos)
+        {
+            if (seen.Add(recent.Id))
+            {
+                merged.Add(recent);
+            }
+        }
+
         _libraryVideos = merged;
 
         if (_libraryVideos.Count > 0 && !_libraryVideos.Any(v => v.Id == _singleSlotForm.VideoItemId))
@@ -767,11 +871,30 @@
         }
     }
 
-    private async Task ImportFromYouTubeAsync()
+    private Task ImportAndPlayNowAsync() => ExecuteImportAsync(autoSchedule24x7: true);
+
+    private async Task ImportPreviewOnlyAsync()
     {
+        if (!_importEditContext.Validate())
+        {
+            return;
+        }
+
+        await ExecuteImportAsync(autoSchedule24x7: false);
+    }
+
+    private async Task ExecuteImportAsync(bool autoSchedule24x7)
+    {
+        if (string.IsNullOrWhiteSpace(_userId))
+        {
+            return;
+        }
+
         _isImporting = true;
         _importError = null;
+        _errorBanner = null;
         _statusBanner = null;
+        _showWatchLiveBannerLink = false;
         _importSkippedCount = 0;
 
         try
@@ -785,7 +908,34 @@
 
             var saved = await ChannelStudioService.UpsertImportedVideosAsync(result.Videos, result.PlaylistId);
             ApplyImportedVideos(saved, result.SourceTitle, result.SkippedCount);
-            _statusBanner = $"Imported {saved.Count} video(s) from \"{result.SourceTitle}\".";
+
+            if (!autoSchedule24x7 || _channel is null)
+            {
+                _statusBanner = $"Fetched {saved.Count} video(s) from \"{result.SourceTitle}\" into your library.";
+                return;
+            }
+
+            var currentState = ScheduleEngine.GetBroadcastState(_channel, _orderedSlots, DateTimeOffset.UtcNow);
+            var nowSec = Math.Clamp((int)currentState.ChannelLocalNow.TimeOfDay.TotalSeconds, 0, SecondsPerDay - 1);
+
+            var (success, error, scheduledCount) = await ChannelStudioService.SchedulePlaylistBlockAsync(
+                ChannelId,
+                _userId,
+                saved.Select(v => v.Id).ToList(),
+                startSecondOfDay: nowSec,
+                daysMask: DaysOfWeekMask.EveryDay,
+                replaceOverlaps: true,
+                loopToFillDay: true);
+
+            if (!success)
+            {
+                _importError = error ?? "Videos were imported, but could not be scheduled on air.";
+                return;
+            }
+
+            await LoadChannelAsync();
+            _showWatchLiveBannerLink = true;
+            _statusBanner = $"Imported {saved.Count} video(s) from \"{result.SourceTitle}\" and launched {scheduledCount} 24/7 broadcast slot(s) starting at {FormatTimeOfDay(nowSec)}.";
         }
         catch (Exception)
         {
@@ -802,6 +952,7 @@
         _isImporting = true;
         _importError = null;
         _statusBanner = null;
+        _showWatchLiveBannerLink = false;
         _importSkippedCount = 0;
 
         try
@@ -846,9 +997,11 @@
 
         _blockError = null;
         _statusBanner = null;
+        _showWatchLiveBannerLink = false;
         _errorBanner = null;
 
-        if (_importedVideos.Count == 0)
+        var sourceVideos = _importedVideos.Count > 0 ? _importedVideos : _libraryVideos;
+        if (sourceVideos.Count == 0)
         {
             _blockError = "Import or load videos in Step 1 before scheduling a playlist block.";
             return;
@@ -863,14 +1016,15 @@
         _isSchedulingBlock = true;
         try
         {
-            var videoIds = _importedVideos.Select(v => v.Id).ToList();
+            var videoIds = sourceVideos.Select(v => v.Id).ToList();
             var (success, error, scheduledCount) = await ChannelStudioService.SchedulePlaylistBlockAsync(
                 ChannelId,
                 _userId,
                 videoIds,
                 startSecondOfDay,
                 _blockForm.DaysOfWeekMask,
-                _blockForm.ReplaceOverlaps);
+                _blockForm.ReplaceOverlaps,
+                _blockForm.LoopToFillDay);
 
             if (!success)
             {
@@ -879,6 +1033,7 @@
             }
 
             await LoadChannelAsync();
+            _showWatchLiveBannerLink = true;
             _statusBanner = $"Scheduled {scheduledCount} sequential slot(s) starting at {FormatTimeOfDay(startSecondOfDay)} ({_blockForm.DaysOfWeekMask.ToShortLabel()}).";
         }
         catch (Exception ex) when (ex is InvalidOperationException or UnauthorizedAccessException)
@@ -895,6 +1050,21 @@
         }
     }
 
+    private void SetBlockStartTimeToNow()
+    {
+        if (_channel is null)
+        {
+            return;
+        }
+
+        RefreshLiveStatus();
+        if (_broadcastState is not null)
+        {
+            _blockForm.StartTime = _broadcastState.ChannelLocalNow.ToString("HH:mm", CultureInfo.InvariantCulture);
+            _blockEditContext.NotifyFieldChanged(_blockEditContext.Field(nameof(ScheduleBlockFormModel.StartTime)));
+        }
+    }
+
     private async Task AddSingleSlotAsync()
     {
         if (string.IsNullOrWhiteSpace(_userId))
@@ -904,6 +1074,7 @@
 
         _singleSlotError = null;
         _statusBanner = null;
+        _showWatchLiveBannerLink = false;
         _errorBanner = null;
         _isAddingSlot = true;
 
@@ -922,6 +1093,7 @@
             }
 
             await LoadChannelAsync();
+            _showWatchLiveBannerLink = true;
             _statusBanner = $"Added single slot at {_singleSlotForm.StartTime} ({_singleSlotForm.DaysOfWeekMask.ToShortLabel()}).";
             _singleSlotForm.CustomTitle = null;
         }
@@ -947,6 +1119,7 @@
         }
 
         _statusBanner = null;
+        _showWatchLiveBannerLink = false;
         _errorBanner = null;
 
         try
@@ -990,6 +1163,7 @@
 
         _isClearing = true;
         _statusBanner = null;
+        _showWatchLiveBannerLink = false;
         _errorBanner = null;
 
         try

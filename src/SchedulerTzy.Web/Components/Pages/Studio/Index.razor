@@ -19,7 +19,9 @@
 
 @inject AuthenticationStateProvider AuthStateProvider
 @inject IChannelStudioService ChannelStudioService
+@inject IYouTubeImportService YouTubeImportService
 @inject IBroadcastScheduleEngine ScheduleEngine
+@inject NavigationManager Navigation
 @inject IJSRuntime JS
 
 <PageTitle>Creator Studio — SchedulerTzy</PageTitle>
@@ -206,7 +208,7 @@
         </div>
     }
 
-    <EditForm EditContext="_channelEditContext" OnValidSubmit="CreateChannelAsync" class="space-y-4">
+    <EditForm EditContext="_channelEditContext" OnValidSubmit="CreateChannelAsync" aria-labelledby="create-channel-title" class="space-y-4">
         <FluentValidationValidator />
 
         @if (_channelEditContext.GetValidationMessages().Any())
@@ -305,6 +307,27 @@
                       class="w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3.5 py-2.5 text-base text-zinc-100 placeholder-zinc-500 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-400"></textarea>
         </div>
 
+        <div class="space-y-1.5">
+            <label for="channel-initial-playlist" class="block text-sm font-medium text-zinc-200">
+                YouTube Playlist or Video URL <span class="font-normal text-zinc-400">(Auto-Air 24/7, Optional)</span>
+            </label>
+            <input id="channel-initial-playlist"
+                   name="initialPlaylistUrl"
+                   type="text"
+                   inputmode="url"
+                   autocorrect="off"
+                   autocapitalize="none"
+                   spellcheck="false"
+                   aria-describedby="channel-initial-playlist-help"
+                   placeholder="https://www.youtube.com/playlist?list=PL..."
+                   @bind="_channelForm.InitialPlaylistUrl"
+                   @bind:event="oninput"
+                   class="min-h-12 w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3.5 py-2.5 text-base text-zinc-100 placeholder-zinc-500 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-400" />
+            <p id="channel-initial-playlist-help" class="text-xs text-zinc-400">
+                Paste a playlist or video link to start looping 24/7 right after creation, or leave blank to open the channel editor.
+            </p>
+        </div>
+
         <div class="flex items-center gap-2.5 pt-1">
             <input id="channel-is-public"
                    type="checkbox"
@@ -321,11 +344,11 @@
                     class="min-h-11 rounded-xl border border-zinc-700 bg-zinc-800 px-4 py-2 text-sm font-medium text-zinc-200 transition hover:bg-zinc-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-400">
                 Cancel
             </button>
-            <LumexButton Type="ButtonType.Submit"
-                         Color="ThemeColor.Primary"
-                         Disabled="_isCreating">
+            <button type="submit"
+                    disabled="@_isCreating"
+                    class="inline-flex min-h-11 items-center justify-center rounded-xl bg-emerald-500 px-5 py-2 text-sm font-semibold text-zinc-950 transition hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-300">
                 @(_isCreating ? "Creating..." : "Create Channel")
-            </LumexButton>
+            </button>
         </div>
     </EditForm>
 </dialog>
@@ -511,8 +534,66 @@
             _lastCreatedChannelId = created.Id;
             _pageStatusMessage = $"Channel CH {created.ChannelNumber} ({created.Name}) created.";
 
-            await CloseCreateDialogAsync();
-            await LoadChannelsAsync();
+            var initialPlaylistUrl = _channelForm.InitialPlaylistUrl?.Trim();
+            if (string.IsNullOrWhiteSpace(initialPlaylistUrl))
+            {
+                await CloseCreateDialogAsync();
+                Navigation.NavigateTo($"/studio/channels/{created.Id}");
+                return;
+            }
+
+            try
+            {
+                var importResult = await YouTubeImportService.ImportFromUrlAsync(initialPlaylistUrl);
+                if (!importResult.Success || importResult.Videos.Count == 0)
+                {
+                    await CloseCreateDialogAsync();
+                    var importError = Uri.EscapeDataString(
+                        importResult.ErrorMessage ?? "No playable videos could be imported from that link.");
+                    var importUrl = Uri.EscapeDataString(initialPlaylistUrl);
+                    Navigation.NavigateTo($"/studio/channels/{created.Id}?importError={importError}&importUrl={importUrl}");
+                    return;
+                }
+
+                var saved = await ChannelStudioService.UpsertImportedVideosAsync(
+                    importResult.Videos,
+                    importResult.PlaylistId);
+
+                var nowState = ScheduleEngine.GetBroadcastState(
+                    created,
+                    Array.Empty<ScheduleSlot>(),
+                    DateTimeOffset.UtcNow);
+                var startSecondOfDay = Math.Clamp((int)nowState.ChannelLocalNow.TimeOfDay.TotalSeconds, 0, 86_399);
+
+                var (scheduledOk, scheduleError, _) = await ChannelStudioService.SchedulePlaylistBlockAsync(
+                    created.Id,
+                    _userId,
+                    saved.Select(v => v.Id).ToList(),
+                    startSecondOfDay,
+                    DaysOfWeekMask.EveryDay,
+                    replaceOverlaps: true,
+                    loopToFillDay: true);
+
+                await CloseCreateDialogAsync();
+
+                if (!scheduledOk)
+                {
+                    var err = Uri.EscapeDataString(
+                        scheduleError ?? "Videos were imported, but could not be scheduled automatically.");
+                    Navigation.NavigateTo($"/studio/channels/{created.Id}?importError={err}");
+                    return;
+                }
+
+                Navigation.NavigateTo($"/watch/{created.Slug}");
+            }
+            catch (Exception)
+            {
+                await CloseCreateDialogAsync();
+                var err = Uri.EscapeDataString(
+                    "Channel created, but the playlist could not be imported automatically. Retry below.");
+                var importUrl = Uri.EscapeDataString(initialPlaylistUrl);
+                Navigation.NavigateTo($"/studio/channels/{created.Id}?importError={err}&importUrl={importUrl}");
+            }
         }
         catch (InvalidOperationException ex)
         {
