@@ -1,0 +1,402 @@
+@page "/guide"
+@rendermode InteractiveServer
+@using System.Globalization
+@inject ITvGuideReadRepository TvGuideRepository
+@inject NavigationManager Navigation
+@inject TwMerge TwMerge
+@implements IAsyncDisposable
+
+<PageTitle>TV Guide · SchedulerTzy</PageTitle>
+
+<div class="mx-auto max-w-7xl space-y-5 px-4 py-6 sm:px-6">
+    @* Guide Header & Controls *@
+    <div class="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-zinc-800/90 bg-zinc-900/80 px-4 py-4 shadow-lg sm:px-6">
+        <div>
+            <p class="font-mono text-[11px] font-semibold tracking-widest text-sky-400 uppercase">
+                24-Hour Broadcast Schedule
+            </p>
+            <h1 class="mt-0.5 text-xl font-bold tracking-tight text-zinc-50 sm:text-2xl">
+                Electronic Program Guide
+            </h1>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-3">
+            <div class="rounded-xl border border-zinc-800 bg-zinc-950/90 px-3.5 py-2 text-right">
+                <span class="block text-[10px] font-semibold tracking-wider text-zinc-500 uppercase">
+                    Station Clock (@_referenceTimeZoneId)
+                </span>
+                <span class="tv-clock font-mono text-sm font-bold text-zinc-100">
+                    @GetReferenceLocalNow().ToString("ddd HH:mm:ss", CultureInfo.InvariantCulture)
+                </span>
+            </div>
+
+            @if (_isTodaySelected)
+            {
+                <a href="/guide#epg-now-marker"
+                   data-enhance-nav="false"
+                   class="inline-flex h-9 items-center rounded-xl border border-red-500/40 bg-red-500/15 px-3.5 text-xs font-semibold text-red-200 transition hover:bg-red-500/25">
+                    Jump to Now
+                </a>
+            }
+        </div>
+    </div>
+
+    @* Day-of-Week Filter Bar *@
+    <div class="flex flex-wrap items-center gap-2" role="group" aria-label="Filter guide by broadcast day">
+        <LumexButton Color="@(_isTodaySelected ? ThemeColor.Primary : ThemeColor.Default)"
+                     Variant="@(_isTodaySelected ? Variant.Solid : Variant.Flat)"
+                     Size="Size.Small"
+                     OnClick="SelectTodayAsync">
+            Today
+        </LumexButton>
+
+        @foreach (var day in DayFilters)
+        {
+            var isSelected = !_isTodaySelected && _selectedDayMask == day.Mask;
+            <LumexButton Color="@(isSelected ? ThemeColor.Primary : ThemeColor.Default)"
+                         Variant="@(isSelected ? Variant.Solid : Variant.Flat)"
+                         Size="Size.Small"
+                         OnClick="@(() => SelectDayAsync(day.Mask))">
+                @day.Label
+            </LumexButton>
+        }
+    </div>
+
+    @if (_isLoading)
+    {
+        <div class="space-y-3 rounded-2xl border border-zinc-800 bg-zinc-900/70 p-4">
+            <div class="h-10 animate-pulse rounded-lg bg-zinc-800/80"></div>
+            <div class="h-20 animate-pulse rounded-lg bg-zinc-800/60"></div>
+            <div class="h-20 animate-pulse rounded-lg bg-zinc-800/60"></div>
+        </div>
+    }
+    else if (_rows.Count == 0)
+    {
+        <LumexCard Radius="Radius.Large" Shadow="Shadow.Small" Class="border border-zinc-800 bg-zinc-900/80">
+            <LumexCardBody Class="space-y-3 p-8 text-center">
+                <h2 class="text-lg font-bold text-zinc-100">No Public Channels Scheduled</h2>
+                <p class="text-sm text-zinc-400">
+                    Public channels and their scheduled programs will appear here once configured in Network Studio.
+                </p>
+                <div>
+                    <a href="/studio"
+                       class="inline-flex items-center justify-center rounded-xl bg-sky-500 px-4 py-2 text-sm font-semibold text-zinc-950 transition hover:bg-sky-400">
+                        Go to Network Studio
+                    </a>
+                </div>
+            </LumexCardBody>
+        </LumexCard>
+    }
+    else
+    {
+        var referenceLocalNow = GetReferenceLocalNow();
+        var nowSeconds = (int)referenceLocalNow.TimeOfDay.TotalSeconds;
+        var nowLeftPx = ToPixels(nowSeconds);
+        var markerAnchorPx = Math.Max(0, nowLeftPx - 180);
+
+        <div class="epg-scroller relative overflow-x-auto rounded-2xl border border-zinc-800/90 bg-zinc-950 shadow-2xl">
+            <div class="relative w-max">
+                @* 24h Hour Ruler Header *@
+                <div class="sticky top-0 z-30 flex border-b border-zinc-800 bg-zinc-900/95 backdrop-blur-md">
+                    <div class="sticky left-0 z-30 flex w-44 shrink-0 items-center border-r border-zinc-800 bg-zinc-900 px-4 py-3 sm:w-56">
+                        <span class="text-xs font-bold tracking-wider text-zinc-400 uppercase">Channel</span>
+                    </div>
+
+                    <div class="relative h-11 shrink-0" style="@($"width: {FormatPx(TimelineWidthPx)};")">
+                        <span id="epg-now-marker"
+                              class="pointer-events-none absolute top-0 h-1 w-1"
+                              style="@($"left: {FormatPx(markerAnchorPx)};")"></span>
+
+                        @for (var hour = 0; hour < 24; hour++)
+                        {
+                            var hourLeft = hour * PixelsPerHour;
+                            <div class="tv-clock absolute inset-y-0 border-l border-zinc-800/90 pt-2.5 pl-2 font-mono text-[11px] font-semibold text-zinc-400"
+                                 style="@($"left: {FormatPx(hourLeft)}; width: {FormatPx(PixelsPerHour)};")">
+                                @($"{hour:00}:00")
+                            </div>
+                        }
+
+                        @if (_isTodaySelected)
+                        {
+                            <div class="pointer-events-none absolute top-1 z-20 -translate-x-1/2 rounded bg-red-600 px-1.5 py-0.5 font-mono text-[10px] font-bold text-white shadow"
+                                 style="@($"left: {FormatPx(nowLeftPx)};")">
+                                NOW
+                            </div>
+                        }
+                    </div>
+                </div>
+
+                @* Channel Schedule Rows *@
+                <div class="relative divide-y divide-zinc-800/80">
+                    @if (_isTodaySelected)
+                    {
+                        <div class="pointer-events-none absolute inset-y-0 right-0 left-44 z-10 sm:left-56" aria-hidden="true">
+                            <div class="absolute inset-y-0 w-0.5 bg-red-500/85 shadow-[0_0_8px_rgba(239,68,68,0.6)]"
+                                 style="@($"left: {FormatPx(nowLeftPx)};")"></div>
+                        </div>
+                    }
+
+                    @foreach (var row in _rows)
+                    {
+                        var channelLocalNow = ConvertToChannelLocal(_utcNow, row.TimeZoneId);
+                        var channelNowSec = (int)channelLocalNow.TimeOfDay.TotalSeconds;
+                        var isChannelToday = _selectedDayMask.Matches(channelLocalNow.DayOfWeek);
+
+                        <div class="epg-channel-row flex min-h-[88px] items-stretch bg-zinc-950/70 transition-colors hover:bg-zinc-900/40">
+                            <a href="@($"/watch/{row.Slug}")"
+                               class="sticky left-0 z-20 flex w-44 shrink-0 flex-col justify-center border-r border-zinc-800 bg-zinc-900/95 px-4 py-3 backdrop-blur-sm transition hover:bg-zinc-800/90 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-sky-400 sm:w-56">
+                                <div class="flex items-center gap-2">
+                                    <span class="tv-clock rounded border border-zinc-700 bg-zinc-950 px-1.5 py-0.5 font-mono text-[11px] font-bold text-zinc-100">
+                                        CH @row.ChannelNumber
+                                    </span>
+                                    <span class="epg-slot-title text-sm font-semibold text-zinc-100">
+                                        @row.Name
+                                    </span>
+                                </div>
+                                <span class="epg-slot-title mt-1 text-[11px] text-zinc-400">
+                                    @row.Category · @row.TimeZoneId
+                                </span>
+                            </a>
+
+                            <div class="relative h-[88px] shrink-0" style="@($"width: {FormatPx(TimelineWidthPx)};")">
+                                @for (var hour = 0; hour < 24; hour++)
+                                {
+                                    <div class="pointer-events-none absolute inset-y-0 border-l border-zinc-900"
+                                         style="@($"left: {FormatPx(hour * PixelsPerHour)}; width: {FormatPx(PixelsPerHour)};")"></div>
+                                }
+
+                                @if (row.Slots.Count == 0)
+                                {
+                                    <div class="flex h-full items-center px-4 text-xs text-zinc-500">
+                                        Off-air / no programs scheduled for @_selectedDayMask.ToShortLabel()
+                                    </div>
+                                }
+                                else
+                                {
+                                    @foreach (var slot in row.Slots)
+                                    {
+                                        var clampedStart = Math.Clamp(slot.StartSecondOfDay, 0, SecondsPerDay - 1);
+                                        var visibleSeconds = Math.Min(slot.DurationSeconds, SecondsPerDay - clampedStart);
+                                        if (visibleSeconds <= 0)
+                                        {
+                                            continue;
+                                        }
+
+                                        var leftPx = ToPixels(clampedStart);
+                                        var rawWidthPx = ToPixels(visibleSeconds);
+                                        var widthPx = Math.Max(26.0, rawWidthPx - 2.0);
+                                        var isAiringNow = _isTodaySelected
+                                            && isChannelToday
+                                            && channelNowSec >= slot.StartSecondOfDay
+                                            && channelNowSec < slot.StartSecondOfDay + slot.DurationSeconds;
+
+                                        <a href="@($"/watch/{row.Slug}")"
+                                           aria-label="@($"{slot.Title} ({FormatTimeRange(slot.StartSecondOfDay, slot.DurationSeconds)}) on CH {row.ChannelNumber} {row.Name}")"
+                                           title="@($"{slot.Title} · {FormatTimeRange(slot.StartSecondOfDay, slot.DurationSeconds)}")"
+                                           style="@($"left: {FormatPx(leftPx)}; width: {FormatPx(widthPx)};")"
+                                           class="@GetSlotBlockClass(isAiringNow)">
+                                            <div class="flex min-w-0 items-center justify-between gap-1.5">
+                                                <span class="epg-slot-title text-xs font-semibold text-zinc-100">
+                                                    @slot.Title
+                                                </span>
+                                                @if (isAiringNow && widthPx >= 88)
+                                                {
+                                                    <span class="shrink-0 rounded bg-red-500/20 px-1 py-0.5 font-mono text-[9px] font-bold text-red-300 uppercase">
+                                                        Live
+                                                    </span>
+                                                }
+                                            </div>
+                                            <span class="tv-clock epg-slot-title mt-1 block font-mono text-[10px] text-zinc-400">
+                                                @FormatTimeRange(slot.StartSecondOfDay, slot.DurationSeconds)
+                                            </span>
+                                        </a>
+                                    }
+                                }
+                            </div>
+                        </div>
+                    }
+                </div>
+            </div>
+        </div>
+    }
+</div>
+
+@code {
+    private const int SecondsPerDay = 86_400;
+    private const double PixelsPerHour = 240.0;
+    private const double TimelineWidthPx = 24.0 * PixelsPerHour;
+
+    private static readonly (string Label, DaysOfWeekMask Mask)[] DayFilters =
+    [
+        ("Mon", DaysOfWeekMask.Monday),
+        ("Tue", DaysOfWeekMask.Tuesday),
+        ("Wed", DaysOfWeekMask.Wednesday),
+        ("Thu", DaysOfWeekMask.Thursday),
+        ("Fri", DaysOfWeekMask.Friday),
+        ("Sat", DaysOfWeekMask.Saturday),
+        ("Sun", DaysOfWeekMask.Sunday),
+    ];
+
+    private IReadOnlyList<EpgChannelRow> _rows = Array.Empty<EpgChannelRow>();
+    private string _referenceTimeZoneId = "Asia/Manila";
+    private DaysOfWeekMask _selectedDayMask = DaysOfWeekMask.EveryDay;
+    private bool _isTodaySelected = true;
+    private bool _isLoading = true;
+    private DateTimeOffset _utcNow = DateTimeOffset.UtcNow;
+
+    private PeriodicTimer? _timer;
+    private CancellationTokenSource? _cts;
+    private Task? _timerLoopTask;
+    private bool _disposed;
+
+    protected override async Task OnInitializedAsync()
+    {
+        _utcNow = DateTimeOffset.UtcNow;
+        var todayMask = ConvertToChannelLocal(_utcNow, _referenceTimeZoneId).DayOfWeek.ToMask();
+        _selectedDayMask = todayMask;
+        _isTodaySelected = true;
+
+        await LoadGuideAsync();
+
+        if (_rows.Count > 0 && !string.IsNullOrWhiteSpace(_rows[0].TimeZoneId))
+        {
+            _referenceTimeZoneId = _rows[0].TimeZoneId;
+            var channelTodayMask = ConvertToChannelLocal(_utcNow, _referenceTimeZoneId).DayOfWeek.ToMask();
+            if (channelTodayMask != _selectedDayMask)
+            {
+                _selectedDayMask = channelTodayMask;
+                await LoadGuideAsync();
+            }
+        }
+    }
+
+    protected override Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender && !_disposed && _timer is null)
+        {
+            _cts = new CancellationTokenSource();
+            _timer = new PeriodicTimer(TimeSpan.FromSeconds(1));
+            _timerLoopTask = RunClockAsync(_cts.Token);
+        }
+
+        return Task.CompletedTask;
+    }
+
+    private async Task LoadGuideAsync()
+    {
+        _isLoading = true;
+        _rows = await TvGuideRepository.GetPublicGuideAsync(_selectedDayMask);
+        _isLoading = false;
+    }
+
+    private async Task SelectTodayAsync()
+    {
+        _utcNow = DateTimeOffset.UtcNow;
+        _selectedDayMask = GetReferenceLocalNow().DayOfWeek.ToMask();
+        _isTodaySelected = true;
+        await LoadGuideAsync();
+    }
+
+    private async Task SelectDayAsync(DaysOfWeekMask dayMask)
+    {
+        _utcNow = DateTimeOffset.UtcNow;
+        _selectedDayMask = dayMask;
+        _isTodaySelected = dayMask == GetReferenceLocalNow().DayOfWeek.ToMask();
+        await LoadGuideAsync();
+    }
+
+    private async Task RunClockAsync(CancellationToken ct)
+    {
+        try
+        {
+            while (_timer is not null && await _timer.WaitForNextTickAsync(ct))
+            {
+                await InvokeAsync(() =>
+                {
+                    if (_disposed)
+                    {
+                        return;
+                    }
+
+                    _utcNow = DateTimeOffset.UtcNow;
+                    StateHasChanged();
+                });
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // Expected on navigation/disposal.
+        }
+    }
+
+    private DateTimeOffset GetReferenceLocalNow() => ConvertToChannelLocal(_utcNow, _referenceTimeZoneId);
+
+    private static DateTimeOffset ConvertToChannelLocal(DateTimeOffset utcNow, string? timeZoneId)
+    {
+        if (!string.IsNullOrWhiteSpace(timeZoneId)
+            && TimeZoneInfo.TryFindSystemTimeZoneById(timeZoneId, out var tz))
+        {
+            return TimeZoneInfo.ConvertTime(utcNow, tz);
+        }
+
+        return TimeZoneInfo.ConvertTime(utcNow, TimeZoneInfo.Utc);
+    }
+
+    private string GetSlotBlockClass(bool isAiringNow) => TwMerge.Merge(
+        "absolute top-2 bottom-2 flex min-w-0 flex-col justify-center overflow-hidden rounded-xl border px-2.5 py-1.5 transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-sky-400",
+        isAiringNow
+            ? "border-sky-400/80 bg-sky-950/70 shadow-md ring-1 ring-sky-400/40 hover:bg-sky-900/80"
+            : "border-zinc-700/80 bg-zinc-900/90 hover:border-zinc-500 hover:bg-zinc-800/95") ?? string.Empty;
+
+    private static double ToPixels(int seconds) => seconds * PixelsPerHour / 3600.0;
+
+    private static string FormatPx(double px) =>
+        $"{px.ToString("F2", CultureInfo.InvariantCulture)}px";
+
+    private static string FormatTimeRange(int startSecondOfDay, int durationSeconds)
+    {
+        var start = FormatTimeOfDay(startSecondOfDay);
+        var end = FormatTimeOfDay(startSecondOfDay + durationSeconds);
+        return $"{start}–{end}";
+    }
+
+    private static string FormatTimeOfDay(int secondOfDay)
+    {
+        var normalized = ((secondOfDay % SecondsPerDay) + SecondsPerDay) % SecondsPerDay;
+        var ts = TimeSpan.FromSeconds(normalized);
+        return $"{ts.Hours:00}:{ts.Minutes:00}";
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _disposed = true;
+
+        if (_cts is not null)
+        {
+            await _cts.CancelAsync();
+        }
+
+        _timer?.Dispose();
+        _timer = null;
+
+        if (_timerLoopTask is not null)
+        {
+            try
+            {
+                await _timerLoopTask;
+            }
+            catch (OperationCanceledException)
+            {
+                // Expected during teardown.
+            }
+        }
+
+        _cts?.Dispose();
+        _cts = null;
+    }
+}
