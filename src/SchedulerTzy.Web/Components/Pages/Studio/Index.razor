@@ -1,0 +1,595 @@
+@page "/studio"
+@attribute [Authorize]
+@rendermode InteractiveServer
+@using System.Globalization
+@using System.Security.Claims
+@using System.Text
+@using LumexUI
+@using LumexUI.Common
+@using Microsoft.AspNetCore.Authorization
+@using Microsoft.AspNetCore.Components.Authorization
+@using Microsoft.AspNetCore.Components.Forms
+@using Microsoft.AspNetCore.Components.Web
+@using Microsoft.JSInterop
+@using SchedulerTzy.Web.Components.Shared
+@using SchedulerTzy.Web.Data.Entities
+@using SchedulerTzy.Web.Models
+@using SchedulerTzy.Web.Services.Abstractions
+@implements IAsyncDisposable
+
+@inject AuthenticationStateProvider AuthStateProvider
+@inject IChannelStudioService ChannelStudioService
+@inject IBroadcastScheduleEngine ScheduleEngine
+@inject IJSRuntime JS
+
+<PageTitle>Creator Studio — SchedulerTzy</PageTitle>
+
+<main class="mx-auto max-w-6xl px-4 py-8 sm:px-6 lg:px-8">
+    <div class="mb-8 flex flex-col gap-4 border-b border-zinc-800 pb-6 sm:flex-row sm:items-center sm:justify-between">
+        <div>
+            <p class="text-xs font-semibold tracking-widest text-emerald-400 uppercase">Broadcast Control</p>
+            <h1 class="mt-1 text-2xl font-bold tracking-tight text-zinc-50 sm:text-3xl">Creator Studio</h1>
+            <p class="mt-1 text-sm text-zinc-400">
+                Create programmable TV channels, import YouTube playlists, and lock schedules to wall-clock time.
+            </p>
+        </div>
+
+        <div class="flex shrink-0 items-center gap-3">
+            <LumexButton Color="ThemeColor.Primary"
+                         Size="Size.Medium"
+                         OnClick="OpenCreateDialogAsync">
+                Create New Channel
+            </LumexButton>
+        </div>
+    </div>
+
+    @if (!string.IsNullOrWhiteSpace(_pageStatusMessage))
+    {
+        <div role="status" class="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-200">
+            <span>@_pageStatusMessage</span>
+            @if (_lastCreatedChannelId.HasValue)
+            {
+                <a href="/studio/channels/@_lastCreatedChannelId.Value"
+                   class="font-semibold text-emerald-300 underline underline-offset-4 hover:text-emerald-200">
+                    Open Program Schedule &rarr;
+                </a>
+            }
+        </div>
+    }
+
+    @if (!string.IsNullOrWhiteSpace(_pageError))
+    {
+        <div role="alert" class="mb-6 rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-sm text-rose-200">
+            @_pageError
+        </div>
+    }
+
+    @if (_isLoading)
+    {
+        <div class="flex items-center justify-center rounded-2xl border border-zinc-800 bg-zinc-900/60 py-16">
+            <LumexSpinner Color="ThemeColor.Primary" Label="Loading your studio channels..." />
+        </div>
+    }
+    else if (_channels.Count == 0)
+    {
+        <LumexCard Class="border border-dashed border-zinc-700 bg-zinc-900/60 text-zinc-100">
+            <LumexCardBody Class="flex flex-col items-center px-6 py-14 text-center">
+                <span class="mb-3 inline-flex h-12 w-12 items-center justify-center rounded-xl border border-emerald-500/30 bg-emerald-500/10 font-mono text-sm font-bold text-emerald-400">
+                    TV
+                </span>
+                <h2 class="text-lg font-semibold text-zinc-50">You haven't launched a channel yet</h2>
+                <p class="mt-2 max-w-md text-sm text-zinc-400">
+                    Create your first network channel, import a YouTube playlist or open-movie collection, and go live 24/7.
+                </p>
+                <div class="mt-6">
+                    <LumexButton Color="ThemeColor.Primary" OnClick="OpenCreateDialogAsync">
+                        Create Your First Channel
+                    </LumexButton>
+                </div>
+            </LumexCardBody>
+        </LumexCard>
+    }
+    else
+    {
+        <div class="grid gap-5 md:grid-cols-2 lg:grid-cols-3">
+            @foreach (var card in _channels)
+            {
+                var channel = card.Channel;
+                var state = card.BroadcastState;
+
+                <LumexCard Class="flex flex-col justify-between border border-zinc-800 bg-zinc-900/90 text-zinc-100 transition hover:border-zinc-700">
+                    <LumexCardHeader Class="flex items-start justify-between gap-3 border-b border-zinc-800/80 pb-3">
+                        <div class="flex flex-wrap items-center gap-2">
+                            <LumexChip Color="ThemeColor.Primary" Variant="ChipVariant.Flat" Size="Size.Small">
+                                <span class="font-mono font-bold">CH @channel.ChannelNumber</span>
+                            </LumexChip>
+                            @if (state.IsOnAir)
+                            {
+                                <LumexChip Color="ThemeColor.Success" Variant="ChipVariant.Dot" Size="Size.Small">
+                                    ON AIR
+                                </LumexChip>
+                            }
+                            else
+                            {
+                                <LumexChip Color="ThemeColor.Default" Variant="ChipVariant.Flat" Size="Size.Small">
+                                    OFF AIR
+                                </LumexChip>
+                            }
+                        </div>
+
+                        <span class="rounded-md border border-zinc-800 bg-zinc-950 px-2 py-0.5 text-xs text-zinc-400">
+                            @(channel.IsPublic ? "Public" : "Private")
+                        </span>
+                    </LumexCardHeader>
+
+                    <LumexCardBody Class="flex-1 space-y-3 py-4">
+                        <div>
+                            <h2 class="text-lg font-bold text-zinc-50">@channel.Name</h2>
+                            <p class="font-mono text-xs text-zinc-400">/watch/@channel.Slug</p>
+                        </div>
+
+                        @if (!string.IsNullOrWhiteSpace(channel.Description))
+                        {
+                            <p class="line-clamp-2 text-sm text-zinc-400">@channel.Description</p>
+                        }
+
+                        <div class="flex flex-wrap gap-2 text-xs text-zinc-400">
+                            <span class="rounded-md bg-zinc-800/80 px-2 py-1">@channel.Category</span>
+                            <span class="rounded-md bg-zinc-800/80 px-2 py-1 font-mono">@channel.TimeZoneId</span>
+                            <span class="rounded-md bg-zinc-800/80 px-2 py-1">@channel.Slots.Count slot(s)</span>
+                        </div>
+
+                        <div class="rounded-xl border border-zinc-800 bg-zinc-950/90 p-3">
+                            @if (state.IsOnAir && state.NowPlaying is not null)
+                            {
+                                <p class="text-xs font-semibold tracking-wide text-emerald-400 uppercase">Now Broadcasting</p>
+                                <p class="mt-0.5 truncate text-sm font-medium text-zinc-100">@state.NowPlaying.Title</p>
+                                <p class="mt-0.5 font-mono text-xs text-zinc-400">
+                                    @FormatDuration(state.NowPlaying.RemainingSeconds) remaining
+                                </p>
+                            }
+                            else if (state.UpNext is not null)
+                            {
+                                <p class="text-xs font-semibold tracking-wide text-zinc-400 uppercase">Up Next</p>
+                                <p class="mt-0.5 truncate text-sm font-medium text-zinc-200">@state.UpNext.Title</p>
+                                <p class="mt-0.5 font-mono text-xs text-zinc-500">
+                                    Starts in @FormatDuration(state.UpNext.StartsInSeconds)
+                                </p>
+                            }
+                            else
+                            {
+                                <p class="text-xs font-semibold tracking-wide text-zinc-500 uppercase">Lineup Empty</p>
+                                <p class="mt-0.5 text-xs text-zinc-400">Open Program Schedule to import videos.</p>
+                            }
+                        </div>
+                    </LumexCardBody>
+
+                    <LumexCardFooter Class="flex items-center justify-between gap-2 border-t border-zinc-800/80 pt-3">
+                        <a href="/studio/channels/@channel.Id"
+                           class="inline-flex min-h-10 flex-1 items-center justify-center rounded-xl bg-emerald-500 px-3.5 py-2 text-sm font-semibold text-zinc-950 transition hover:bg-emerald-400 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-300">
+                            Program Schedule
+                        </a>
+                        <a href="/watch/@channel.Slug"
+                           class="inline-flex min-h-10 items-center justify-center rounded-xl border border-zinc-700 bg-zinc-800 px-3.5 py-2 text-sm font-medium text-zinc-100 transition hover:bg-zinc-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-400">
+                            Watch Live
+                        </a>
+                    </LumexCardFooter>
+                </LumexCard>
+            }
+        </div>
+    }
+</main>
+
+<dialog @ref="_createDialogRef"
+        id="create-channel-dialog"
+        closedby="any"
+        aria-labelledby="create-channel-title"
+        @onclose="HandleCreateDialogClosed"
+        class="m-auto w-[calc(100%-2rem)] max-w-lg rounded-2xl border border-zinc-800 bg-zinc-900 p-6 text-zinc-100 shadow-2xl overscroll-contain backdrop:overflow-hidden backdrop:overscroll-contain backdrop:bg-black/75 backdrop:backdrop-blur-xs">
+    <div class="mb-5 flex items-start justify-between gap-4 border-b border-zinc-800 pb-4">
+        <div>
+            <p class="text-xs font-semibold tracking-widest text-emerald-400 uppercase">New Broadcast Network</p>
+            <h1 id="create-channel-title" class="mt-0.5 text-xl font-bold text-zinc-50">Create TV Channel</h1>
+        </div>
+        <button type="button"
+                aria-label="Close create channel dialog"
+                @onclick="CloseCreateDialogAsync"
+                class="inline-flex min-h-10 min-w-10 items-center justify-center rounded-xl border border-zinc-700 bg-zinc-800 px-2.5 text-sm font-medium text-zinc-300 transition hover:bg-zinc-700 hover:text-zinc-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-400">
+            Close
+        </button>
+    </div>
+
+    @if (!string.IsNullOrWhiteSpace(_createError))
+    {
+        <div role="alert" class="mb-4 rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-sm text-rose-200">
+            @_createError
+        </div>
+    }
+
+    <EditForm EditContext="_channelEditContext" OnValidSubmit="CreateChannelAsync" class="space-y-4">
+        <FluentValidationValidator />
+
+        @if (_channelEditContext.GetValidationMessages().Any())
+        {
+            <div role="alert" class="rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-sm text-rose-200">
+                <ValidationSummary />
+            </div>
+        }
+
+        <div class="grid gap-4 sm:grid-cols-3">
+            <div class="space-y-1.5">
+                <label for="channel-number" class="block text-sm font-medium text-zinc-200">Channel #</label>
+                <input id="channel-number"
+                       type="number"
+                       min="1"
+                       max="9999"
+                       required
+                       @bind="_channelForm.ChannelNumber"
+                       class="min-h-12 w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3.5 py-2.5 font-mono text-base text-zinc-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-400" />
+                <ValidationMessage For="() => _channelForm.ChannelNumber" class="text-xs text-rose-400" />
+            </div>
+
+            <div class="space-y-1.5 sm:col-span-2">
+                <label for="channel-name" class="block text-sm font-medium text-zinc-200">Channel Name</label>
+                <input id="channel-name"
+                       type="text"
+                       required
+                       autofocus
+                       maxlength="80"
+                       placeholder="Late Night Arcade"
+                       value="@_channelForm.Name"
+                       @oninput="OnChannelNameInput"
+                       @onchange="OnChannelNameCommit"
+                       class="min-h-12 w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3.5 py-2.5 text-base text-zinc-100 placeholder-zinc-500 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-400" />
+                <ValidationMessage For="() => _channelForm.Name" class="text-xs text-rose-400" />
+            </div>
+        </div>
+
+        <div class="space-y-1.5">
+            <label for="channel-slug" class="block text-sm font-medium text-zinc-200">URL Slug</label>
+            <input id="channel-slug"
+                   type="text"
+                   required
+                   maxlength="80"
+                   spellcheck="false"
+                   autocapitalize="none"
+                   placeholder="late-night-arcade"
+                   value="@_channelForm.Slug"
+                   @oninput="OnChannelSlugInput"
+                   @onchange="OnChannelSlugCommit"
+                   class="min-h-12 w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3.5 py-2.5 font-mono text-base text-zinc-100 placeholder-zinc-500 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-400" />
+            <p class="text-xs text-zinc-400">Public watch URL: <span class="font-mono text-zinc-300">/watch/@(string.IsNullOrWhiteSpace(_channelForm.Slug) ? "your-channel" : _channelForm.Slug)</span></p>
+            <ValidationMessage For="() => _channelForm.Slug" class="text-xs text-rose-400" />
+        </div>
+
+        <div class="grid gap-4 sm:grid-cols-2">
+            <div class="space-y-1.5">
+                <label for="channel-timezone" class="block text-sm font-medium text-zinc-200">Broadcast Time Zone</label>
+                <select id="channel-timezone"
+                        @bind="_channelForm.TimeZoneId"
+                        class="min-h-12 w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3.5 py-2.5 text-base text-zinc-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-400">
+                    @foreach (var tz in TimeZoneOptions)
+                    {
+                        <option value="@tz.Id">@tz.Label</option>
+                    }
+                </select>
+                <ValidationMessage For="() => _channelForm.TimeZoneId" class="text-xs text-rose-400" />
+            </div>
+
+            <div class="space-y-1.5">
+                <label for="channel-category" class="block text-sm font-medium text-zinc-200">Category</label>
+                <input id="channel-category"
+                       type="text"
+                       list="channel-category-options"
+                       maxlength="40"
+                       @bind="_channelForm.Category"
+                       class="min-h-12 w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3.5 py-2.5 text-base text-zinc-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-400" />
+                <datalist id="channel-category-options">
+                    <option value="Entertainment" />
+                    <option value="Animation &amp; Sci-Fi" />
+                    <option value="Science &amp; Tech" />
+                    <option value="Music &amp; Lo-Fi" />
+                    <option value="Gaming" />
+                    <option value="Documentaries" />
+                </datalist>
+            </div>
+        </div>
+
+        <div class="space-y-1.5">
+            <label for="channel-description" class="block text-sm font-medium text-zinc-200">Description</label>
+            <textarea id="channel-description"
+                      rows="2"
+                      maxlength="300"
+                      placeholder="What viewers can expect on this channel..."
+                      @bind="_channelForm.Description"
+                      class="w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3.5 py-2.5 text-base text-zinc-100 placeholder-zinc-500 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-400"></textarea>
+        </div>
+
+        <div class="flex items-center gap-2.5 pt-1">
+            <input id="channel-is-public"
+                   type="checkbox"
+                   @bind="_channelForm.IsPublic"
+                   class="h-4 w-4 rounded border-zinc-600 bg-zinc-950 accent-emerald-500 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-400" />
+            <label for="channel-is-public" class="text-sm text-zinc-300 select-none">
+                List channel in the public Live TV directory and TV Guide
+            </label>
+        </div>
+
+        <div class="flex items-center justify-end gap-3 border-t border-zinc-800 pt-4">
+            <button type="button"
+                    @onclick="CloseCreateDialogAsync"
+                    class="min-h-11 rounded-xl border border-zinc-700 bg-zinc-800 px-4 py-2 text-sm font-medium text-zinc-200 transition hover:bg-zinc-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-400">
+                Cancel
+            </button>
+            <LumexButton Type="ButtonType.Submit"
+                         Color="ThemeColor.Primary"
+                         Disabled="_isCreating">
+                @(_isCreating ? "Creating..." : "Create Channel")
+            </LumexButton>
+        </div>
+    </EditForm>
+</dialog>
+
+@code {
+    private static readonly (string Id, string Label)[] TimeZoneOptions =
+    [
+        ("Asia/Manila", "Asia/Manila (PHT, UTC+8)"),
+        ("UTC", "UTC (Coordinated Universal Time)"),
+        ("America/New_York", "America/New_York (Eastern Time)"),
+        ("America/Los_Angeles", "America/Los_Angeles (Pacific Time)"),
+        ("Europe/London", "Europe/London (UK Time)"),
+        ("Asia/Tokyo", "Asia/Tokyo (JST, UTC+9)")
+    ];
+
+    private sealed record StudioChannelCard(Channel Channel, BroadcastState BroadcastState);
+
+    private readonly List<StudioChannelCard> _channels = [];
+    private ElementReference _createDialogRef;
+    private IJSObjectReference? _tvPlayerModule;
+
+    private string? _userId;
+    private bool _isLoading = true;
+    private bool _isCreating;
+    private bool _slugManuallyEdited;
+    private string? _pageError;
+    private string? _pageStatusMessage;
+    private Guid? _lastCreatedChannelId;
+    private string? _createError;
+
+    private ChannelFormModel _channelForm = new();
+    private EditContext _channelEditContext = default!;
+
+    protected override async Task OnInitializedAsync()
+    {
+        ResetChannelForm(suggestedNumber: 103);
+
+        var authState = await AuthStateProvider.GetAuthenticationStateAsync();
+        _userId = authState.User.FindFirstValue(ClaimTypes.NameIdentifier);
+
+        await LoadChannelsAsync();
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+        {
+            _tvPlayerModule = await JS.InvokeAsync<IJSObjectReference>("import", "./js/tv-player.js");
+        }
+    }
+
+    private async Task LoadChannelsAsync()
+    {
+        _isLoading = true;
+        _pageError = null;
+
+        try
+        {
+            _channels.Clear();
+            if (string.IsNullOrWhiteSpace(_userId))
+            {
+                _pageError = "Unable to resolve your creator account. Please sign in again.";
+                return;
+            }
+
+            var ownedChannels = await ChannelStudioService.GetOwnedChannelsAsync(_userId);
+            var utcNow = DateTimeOffset.UtcNow;
+
+            foreach (var owned in ownedChannels)
+            {
+                // Fetch slots with VideoItems so live broadcast status reflects the real lineup.
+                var fullChannel = await ChannelStudioService.GetChannelForEditorAsync(owned.Id, _userId) ?? owned;
+                var state = ScheduleEngine.GetBroadcastState(fullChannel, fullChannel.Slots.ToList(), utcNow);
+                _channels.Add(new StudioChannelCard(fullChannel, state));
+            }
+        }
+        catch (Exception ex)
+        {
+            _pageError = $"Unable to load your channels: {ex.Message}";
+        }
+        finally
+        {
+            _isLoading = false;
+        }
+    }
+
+    private async Task OpenCreateDialogAsync()
+    {
+        var suggestedNumber = await SuggestNextChannelNumberAsync();
+        ResetChannelForm(suggestedNumber);
+        _createError = null;
+
+        if (_tvPlayerModule is not null)
+        {
+            await _tvPlayerModule.InvokeVoidAsync("openModalDialog", _createDialogRef);
+        }
+    }
+
+    private async Task CloseCreateDialogAsync()
+    {
+        if (_tvPlayerModule is not null)
+        {
+            await _tvPlayerModule.InvokeVoidAsync("closeModalDialog", _createDialogRef);
+        }
+    }
+
+    private void HandleCreateDialogClosed()
+    {
+        _createError = null;
+    }
+
+    private async Task<int> SuggestNextChannelNumberAsync()
+    {
+        var maxOwned = _channels.Count > 0 ? _channels.Max(c => c.Channel.ChannelNumber) : 102;
+        var publicChannels = await ChannelStudioService.GetPublicChannelsAsync();
+        var maxPublic = publicChannels.Count > 0 ? publicChannels.Max(c => c.ChannelNumber) : 102;
+        return Math.Max(103, Math.Max(maxOwned, maxPublic) + 1);
+    }
+
+    private void ResetChannelForm(int suggestedNumber)
+    {
+        _channelForm = new ChannelFormModel
+        {
+            ChannelNumber = suggestedNumber,
+            TimeZoneId = "Asia/Manila",
+            Category = "Entertainment",
+            IsPublic = true
+        };
+        _channelEditContext = new EditContext(_channelForm);
+        _slugManuallyEdited = false;
+    }
+
+    private void OnChannelNameInput(ChangeEventArgs args)
+    {
+        var value = args.Value?.ToString() ?? string.Empty;
+        _channelForm.Name = value;
+
+        if (!_slugManuallyEdited)
+        {
+            _channelForm.Slug = GenerateSlug(value);
+        }
+    }
+
+    private void OnChannelNameCommit(ChangeEventArgs args)
+    {
+        _channelForm.Name = args.Value?.ToString() ?? string.Empty;
+        _channelEditContext.NotifyFieldChanged(_channelEditContext.Field(nameof(ChannelFormModel.Name)));
+
+        if (!_slugManuallyEdited)
+        {
+            _channelForm.Slug = GenerateSlug(_channelForm.Name);
+            _channelEditContext.NotifyFieldChanged(_channelEditContext.Field(nameof(ChannelFormModel.Slug)));
+        }
+    }
+
+    private void OnChannelSlugInput(ChangeEventArgs args)
+    {
+        _slugManuallyEdited = true;
+        _channelForm.Slug = args.Value?.ToString() ?? string.Empty;
+    }
+
+    private void OnChannelSlugCommit(ChangeEventArgs args)
+    {
+        _slugManuallyEdited = true;
+        _channelForm.Slug = (args.Value?.ToString() ?? string.Empty).Trim().ToLowerInvariant();
+        _channelEditContext.NotifyFieldChanged(_channelEditContext.Field(nameof(ChannelFormModel.Slug)));
+    }
+
+    private async Task CreateChannelAsync()
+    {
+        if (string.IsNullOrWhiteSpace(_userId))
+        {
+            _createError = "Your session is missing an account identifier. Please sign in again.";
+            return;
+        }
+
+        _isCreating = true;
+        _createError = null;
+
+        try
+        {
+            var created = await ChannelStudioService.CreateChannelAsync(_userId, _channelForm);
+            _lastCreatedChannelId = created.Id;
+            _pageStatusMessage = $"Channel CH {created.ChannelNumber} ({created.Name}) created.";
+
+            await CloseCreateDialogAsync();
+            await LoadChannelsAsync();
+        }
+        catch (InvalidOperationException ex)
+        {
+            _createError = ex.Message;
+        }
+        catch (Exception)
+        {
+            _createError = "Unable to create the channel right now. Please try again.";
+        }
+        finally
+        {
+            _isCreating = false;
+        }
+    }
+
+    private static string GenerateSlug(string input)
+    {
+        if (string.IsNullOrWhiteSpace(input))
+        {
+            return string.Empty;
+        }
+
+        var builder = new StringBuilder(input.Length);
+        var previousHyphen = false;
+
+        foreach (var ch in input.Trim().ToLowerInvariant())
+        {
+            if (char.IsAsciiLetterOrDigit(ch))
+            {
+                builder.Append(ch);
+                previousHyphen = false;
+            }
+            else if (!previousHyphen && builder.Length > 0)
+            {
+                builder.Append('-');
+                previousHyphen = true;
+            }
+        }
+
+        while (builder.Length > 0 && builder[^1] == '-')
+        {
+            builder.Length--;
+        }
+
+        if (builder.Length > 80)
+        {
+            builder.Length = 80;
+            while (builder.Length > 0 && builder[^1] == '-')
+            {
+                builder.Length--;
+            }
+        }
+
+        return builder.ToString();
+    }
+
+    private static string FormatDuration(int totalSeconds)
+    {
+        var clamped = Math.Max(0, totalSeconds);
+        var span = TimeSpan.FromSeconds(clamped);
+        return span.TotalHours >= 1
+            ? $"{(int)span.TotalHours:D2}:{span.Minutes:D2}:{span.Seconds:D2}"
+            : $"{span.Minutes:D2}:{span.Seconds:D2}";
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_tvPlayerModule is not null)
+        {
+            try
+            {
+                await _tvPlayerModule.DisposeAsync();
+            }
+            catch (JSDisconnectedException)
+            {
+                // Ignore JS interop disposal errors after circuit disconnect.
+            }
+        }
+    }
+}
