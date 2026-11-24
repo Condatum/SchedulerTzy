@@ -1,0 +1,17 @@
+.git
+.gitignore
+.worktrees
+**/bin/
+**/obj/
+**/.tools/
+**/wwwroot/css/app.css
+**/wwwroot/lib/bootstrap/
+.vs/
+.vscode/
+.idea/
+*.user
+*.suo
+TestResults/
+*.db*
+.env*
+appsettings.Local.json
