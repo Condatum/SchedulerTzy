@@ -1,0 +1,25 @@
+# Build & IDE
+bin/
+obj/
+.vs/
+.vscode/
+.idea/
+*.user
+*.suo
+*.db
+*.db-shm
+*.db-wal
+TestResults/
+
+# Standalone Tailwind CLI & compiled CSS output
+.tools/
+wwwroot/css/app.css
+wwwroot/lib/bootstrap/
+
+# Parallel agent git worktrees
+.worktrees/
+
+# Secrets & environment overrides
+.env
+.env.*
+appsettings.Local.json
