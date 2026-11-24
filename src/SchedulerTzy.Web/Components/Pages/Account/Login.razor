@@ -21,7 +21,7 @@
             </div>
         }
 
-        <form method="post" action="/account/perform-login" class="space-y-4">
+        <form method="post" action="/account/perform-login" data-enhance="false" class="space-y-4">
             <AntiforgeryToken />
 
             <input type="hidden" name="returnUrl" value="@(SafeReturnUrl ?? string.Empty)" />
@@ -53,6 +53,7 @@
                            class="min-h-12 min-w-0 flex-1 rounded-xl border border-zinc-700 bg-zinc-950 px-3.5 py-2.5 text-base text-zinc-100 placeholder-zinc-500 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-400" />
                     <button id="toggle-login-password"
                             type="button"
+                            data-password-toggle="login-password"
                             aria-pressed="false"
                             aria-label="Show password"
                             aria-controls="login-password"
@@ -91,38 +92,6 @@
         </p>
     </div>
 </main>
-
-<script>
-    (() => {
-        const bindLoginPasswordToggle = () => {
-            const passwordInput = document.getElementById('login-password');
-            const toggleButton = document.getElementById('toggle-login-password');
-            if (!passwordInput || !toggleButton || toggleButton.dataset.bound === 'true') {
-                return;
-            }
-
-            toggleButton.dataset.bound = 'true';
-            toggleButton.addEventListener('click', () => {
-                const isRevealed = passwordInput.type === 'text';
-                passwordInput.type = isRevealed ? 'password' : 'text';
-                toggleButton.setAttribute('aria-pressed', String(!isRevealed));
-                toggleButton.setAttribute('aria-label', isRevealed ? 'Show password' : 'Hide password');
-                toggleButton.textContent = isRevealed ? 'Show' : 'Hide';
-            });
-        };
-
-        if (document.readyState === 'loading') {
-            document.addEventListener('DOMContentLoaded', bindLoginPasswordToggle);
-        } else {
-            bindLoginPasswordToggle();
-        }
-
-        if (window.Blazor && !window.__schedulerTzyLoginEnhancedBound) {
-            window.__schedulerTzyLoginEnhancedBound = true;
-            window.Blazor.addEventListener('enhancedload', bindLoginPasswordToggle);
-        }
-    })();
-</script>
 
 @code {
     [SupplyParameterFromQuery(Name = "error")]

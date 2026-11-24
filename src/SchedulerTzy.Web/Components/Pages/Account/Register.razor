@@ -21,7 +21,7 @@
             </div>
         }
 
-        <form method="post" action="/account/perform-register" class="space-y-4">
+        <form method="post" action="/account/perform-register" data-enhance="false" class="space-y-4">
             <AntiforgeryToken />
 
             <div class="space-y-1.5">
@@ -60,12 +60,14 @@
                            autocomplete="new-password"
                            minlength="8"
                            pattern="(?=.*\d).{8,}"
+                           data-password-rules="signup"
                            enterkeyhint="done"
                            aria-describedby="signup-password-constraints"
                            required
                            class="min-h-12 min-w-0 flex-1 rounded-xl border border-zinc-700 bg-zinc-950 px-3.5 py-2.5 text-base text-zinc-100 placeholder-zinc-500 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-400" />
                     <button id="toggle-signup-password"
                             type="button"
+                            data-password-toggle="signup-password"
                             aria-pressed="false"
                             aria-label="Show password"
                             aria-controls="signup-password"
@@ -98,53 +100,6 @@
         </p>
     </div>
 </main>
-
-<script>
-    (() => {
-        const bindSignupControls = () => {
-            const passwordInput = document.getElementById('signup-password');
-            const toggleButton = document.getElementById('toggle-signup-password');
-
-            if (passwordInput && passwordInput.dataset.validationBound !== 'true') {
-                passwordInput.dataset.validationBound = 'true';
-                passwordInput.addEventListener('invalid', () => {
-                    if (passwordInput.validity.valueMissing) {
-                        passwordInput.setCustomValidity('Please enter a password.');
-                    } else if (passwordInput.validity.tooShort || passwordInput.validity.patternMismatch) {
-                        passwordInput.setCustomValidity('At least 8 characters including a number.');
-                    } else {
-                        passwordInput.setCustomValidity('');
-                    }
-                });
-                passwordInput.addEventListener('input', () => {
-                    passwordInput.setCustomValidity('');
-                });
-            }
-
-            if (passwordInput && toggleButton && toggleButton.dataset.bound !== 'true') {
-                toggleButton.dataset.bound = 'true';
-                toggleButton.addEventListener('click', () => {
-                    const isRevealed = passwordInput.type === 'text';
-                    passwordInput.type = isRevealed ? 'password' : 'text';
-                    toggleButton.setAttribute('aria-pressed', String(!isRevealed));
-                    toggleButton.setAttribute('aria-label', isRevealed ? 'Show password' : 'Hide password');
-                    toggleButton.textContent = isRevealed ? 'Show' : 'Hide';
-                });
-            }
-        };
-
-        if (document.readyState === 'loading') {
-            document.addEventListener('DOMContentLoaded', bindSignupControls);
-        } else {
-            bindSignupControls();
-        }
-
-        if (window.Blazor && !window.__schedulerTzyRegisterEnhancedBound) {
-            window.__schedulerTzyRegisterEnhancedBound = true;
-            window.Blazor.addEventListener('enhancedload', bindSignupControls);
-        }
-    })();
-</script>
 
 @code {
     [SupplyParameterFromQuery(Name = "error")]
