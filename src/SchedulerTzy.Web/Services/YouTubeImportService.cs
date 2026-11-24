@@ -1,4 +1,6 @@
 using System.Text.Json;
+using System.Xml;
+using System.Xml.Linq;
 using Microsoft.Extensions.Caching.Distributed;
 using SchedulerTzy.Web.Models;
 using SchedulerTzy.Web.Services.Abstractions;
@@ -6,6 +8,7 @@ using YoutubeExplode;
 using YoutubeExplode.Common;
 using YoutubeExplode.Exceptions;
 using YoutubeExplode.Playlists;
+using YoutubeExplode.Videos;
 
 namespace SchedulerTzy.Web.Services;
 
@@ -17,6 +20,15 @@ public sealed class YouTubeImportService : IYouTubeImportService
     private const int MaxPlaylistItems = 100;
     private const int MaxVideoLookupConcurrency = 4;
 
+    private static readonly HttpClient FallbackHttpClient = new(
+        new SocketsHttpHandler
+        {
+            PooledConnectionLifetime = TimeSpan.FromMinutes(10)
+        })
+    {
+        Timeout = TimeSpan.FromSeconds(15)
+    };
+
     private static readonly DistributedCacheEntryOptions CacheEntryOptions = new()
     {
         SlidingExpiration = TimeSpan.FromHours(6),
@@ -25,11 +37,16 @@ public sealed class YouTubeImportService : IYouTubeImportService
 
     private readonly IDistributedCache _cache;
     private readonly ILogger<YouTubeImportService> _logger;
+    private readonly IHttpClientFactory? _httpClientFactory;
 
-    public YouTubeImportService(IDistributedCache cache, ILogger<YouTubeImportService> logger)
+    public YouTubeImportService(
+        IDistributedCache cache,
+        ILogger<YouTubeImportService> logger,
+        IHttpClientFactory? httpClientFactory = null)
     {
         _cache = cache;
         _logger = logger;
+        _httpClientFactory = httpClientFactory;
     }
 
     /// <inheritdoc />
@@ -38,7 +55,9 @@ public sealed class YouTubeImportService : IYouTubeImportService
         var parsed = YouTubeUrlParser.Parse(urlOrId);
         if (!parsed.IsValid)
         {
-            return Failure("Please enter a valid YouTube playlist or video URL (or ID).");
+            return Failure(!string.IsNullOrWhiteSpace(parsed.ErrorHint)
+                ? parsed.ErrorHint
+                : "Please enter a valid YouTube playlist or video URL (or ID).");
         }
 
         var cacheKey = BuildCacheKey(parsed);
@@ -52,14 +71,23 @@ public sealed class YouTubeImportService : IYouTubeImportService
         {
             using var youtube = new YoutubeClient();
 
-            var result = parsed.Kind switch
-            {
-                YouTubeInputKind.Playlist => await ImportPlaylistAsync(youtube, parsed.Id, cancellationToken),
-                YouTubeInputKind.Video => await ImportSingleVideoAsync(youtube, parsed.Id, cancellationToken),
-                _ => Failure("Unsupported YouTube link type.")
-            };
+            PlaylistImportResult result;
+            var usedFallbackVideo = false;
 
-            if (result.Success)
+            if (parsed.Kind == YouTubeInputKind.Playlist)
+            {
+                (result, usedFallbackVideo) = await ImportPlaylistWithFallbackAsync(youtube, parsed, cancellationToken);
+            }
+            else if (parsed.Kind == YouTubeInputKind.Video)
+            {
+                result = await ImportSingleVideoAsync(youtube, parsed.Id, cancellationToken);
+            }
+            else
+            {
+                result = Failure("Unsupported YouTube link type.");
+            }
+
+            if (result.Success && !usedFallbackVideo)
             {
                 await TryWriteCacheAsync(cacheKey, result, cancellationToken);
             }
@@ -108,43 +136,148 @@ public sealed class YouTubeImportService : IYouTubeImportService
         }
     }
 
+    private async Task<(PlaylistImportResult Result, bool UsedFallbackVideo)> ImportPlaylistWithFallbackAsync(
+        YoutubeClient youtube,
+        YouTubeParseResult parsed,
+        CancellationToken cancellationToken)
+    {
+        PlaylistImportResult? playlistResult = null;
+        Exception? playlistException = null;
+
+        try
+        {
+            playlistResult = await ImportPlaylistAsync(youtube, parsed.Id, cancellationToken);
+            if (playlistResult.Success)
+            {
+                return (playlistResult, false);
+            }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex) when (!string.IsNullOrWhiteSpace(parsed.FallbackVideoId))
+        {
+            playlistException = ex;
+            _logger.LogWarning(ex, "Playlist {PlaylistId} failed; falling back to linked video {VideoId}.", parsed.Id, parsed.FallbackVideoId);
+        }
+
+        if (!string.IsNullOrWhiteSpace(parsed.FallbackVideoId))
+        {
+            _logger.LogInformation(
+                "Falling back from playlist {PlaylistId} to linked video {VideoId}.",
+                parsed.Id,
+                parsed.FallbackVideoId);
+
+            var singleResult = await ImportSingleVideoAsync(youtube, parsed.FallbackVideoId, cancellationToken);
+            if (singleResult.Success)
+            {
+                return (
+                    singleResult with
+                    {
+                        SourceTitle = $"{singleResult.SourceTitle} (playlist unavailable — imported linked video)"
+                    },
+                    true);
+            }
+        }
+
+        if (playlistException is not null)
+        {
+            throw playlistException;
+        }
+
+        return (playlistResult ?? Failure("Unable to import that YouTube playlist.", parsed.Id), false);
+    }
+
     private async Task<PlaylistImportResult> ImportPlaylistAsync(
         YoutubeClient youtube,
         string playlistId,
         CancellationToken cancellationToken)
     {
-        var playlist = await youtube.Playlists.GetAsync(playlistId, cancellationToken);
-        var sourceTitle = string.IsNullOrWhiteSpace(playlist.Title)
-            ? $"Playlist {playlistId}"
-            : playlist.Title;
-
-        var playlistVideos = new List<PlaylistVideo>();
-        await foreach (var video in youtube.Playlists.GetVideosAsync(playlistId, cancellationToken))
+        var sourceTitle = $"YouTube Playlist ({playlistId})";
+        try
         {
-            playlistVideos.Add(video);
-            if (playlistVideos.Count >= MaxPlaylistItems)
+            var playlist = await youtube.Playlists.GetAsync(playlistId, cancellationToken);
+            if (!string.IsNullOrWhiteSpace(playlist.Title))
             {
-                break;
+                sourceTitle = playlist.Title;
             }
         }
-
-        if (playlistVideos.Count == 0)
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
-            return new PlaylistImportResult(
-                Success: false,
-                PlaylistId: playlistId,
-                SourceTitle: sourceTitle,
-                Videos: Array.Empty<ImportedVideoDto>(),
-                SkippedCount: 0,
-                ErrorMessage: "This playlist contains no videos.");
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Could not fetch playlist metadata for {PlaylistId}; continuing with fallback title.", playlistId);
+        }
+
+        var playlistVideos = new List<PlaylistVideo>();
+        var explodeListFailed = false;
+        try
+        {
+            await foreach (var video in youtube.Playlists.GetVideosAsync(playlistId, cancellationToken))
+            {
+                playlistVideos.Add(video);
+                if (playlistVideos.Count >= MaxPlaylistItems)
+                {
+                    break;
+                }
+            }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            explodeListFailed = true;
+            _logger.LogWarning(ex, "YoutubeExplode could not list videos for playlist {PlaylistId}; trying Atom feed fallback.", playlistId);
         }
 
         using var semaphore = new SemaphoreSlim(MaxVideoLookupConcurrency, MaxVideoLookupConcurrency);
-        var tasks = playlistVideos
-            .Select(item => ResolvePlaylistVideoAsync(youtube, item, semaphore, cancellationToken))
-            .ToArray();
+        ImportedVideoDto?[] resolved;
 
-        var resolved = await Task.WhenAll(tasks);
+        if (playlistVideos.Count > 0)
+        {
+            var tasks = playlistVideos
+                .Select(item => ResolvePlaylistVideoAsync(youtube, item, semaphore, cancellationToken))
+                .ToArray();
+            resolved = await Task.WhenAll(tasks);
+        }
+        else
+        {
+            var (atomTitle, atomEntries, atomFailed) = await TryFetchAtomFeedAsync(playlistId, cancellationToken);
+            if (!string.IsNullOrWhiteSpace(atomTitle)
+                && string.Equals(sourceTitle, $"YouTube Playlist ({playlistId})", StringComparison.Ordinal))
+            {
+                sourceTitle = atomTitle;
+            }
+
+            if (atomEntries.Count == 0)
+            {
+                return new PlaylistImportResult(
+                    Success: false,
+                    PlaylistId: playlistId,
+                    SourceTitle: sourceTitle,
+                    Videos: Array.Empty<ImportedVideoDto>(),
+                    SkippedCount: 0,
+                    ErrorMessage: (explodeListFailed || atomFailed)
+                        ? "That YouTube playlist is unavailable, private, or could not be loaded."
+                        : "This playlist contains no videos.");
+            }
+
+            var atomTasks = atomEntries
+                .Select(entry => FetchAndBuildVideoDtoAsync(
+                    youtube,
+                    VideoId.Parse(entry.VideoId),
+                    entry.Title,
+                    entry.Author,
+                    semaphore,
+                    cancellationToken))
+                .ToArray();
+            resolved = await Task.WhenAll(atomTasks);
+        }
 
         var videos = new List<ImportedVideoDto>(resolved.Length);
         var skippedCount = 0;
@@ -181,7 +314,7 @@ public sealed class YouTubeImportService : IYouTubeImportService
             ErrorMessage: null);
     }
 
-    private async Task<ImportedVideoDto?> ResolvePlaylistVideoAsync(
+    private Task<ImportedVideoDto?> ResolvePlaylistVideoAsync(
         YoutubeClient youtube,
         PlaylistVideo item,
         SemaphoreSlim semaphore,
@@ -189,39 +322,169 @@ public sealed class YouTubeImportService : IYouTubeImportService
     {
         if (item.Duration is { } knownDuration && knownDuration > TimeSpan.Zero)
         {
-            return BuildVideoDto(
+            return Task.FromResult<ImportedVideoDto?>(BuildVideoDto(
                 item.Id.Value,
                 item.Title,
                 item.Author?.ChannelTitle,
                 item.Thumbnails,
-                knownDuration);
+                knownDuration));
         }
 
+        return FetchAndBuildVideoDtoAsync(
+            youtube,
+            item.Id,
+            item.Title,
+            item.Author?.ChannelTitle,
+            semaphore,
+            cancellationToken);
+    }
+
+    private async Task<ImportedVideoDto?> FetchAndBuildVideoDtoAsync(
+        YoutubeClient youtube,
+        VideoId videoId,
+        string? fallbackTitle,
+        string? fallbackAuthor,
+        SemaphoreSlim semaphore,
+        CancellationToken cancellationToken)
+    {
         await semaphore.WaitAsync(cancellationToken);
         try
         {
-            var video = await youtube.Videos.GetAsync(item.Id, cancellationToken);
+            var video = await youtube.Videos.GetAsync(videoId, cancellationToken);
             if (video.Duration is not { } resolvedDuration || resolvedDuration <= TimeSpan.Zero)
             {
+                _logger.LogWarning("Skipping playlist video {VideoId} with missing or zero duration.", videoId.Value);
                 return null;
             }
 
             return BuildVideoDto(
                 video.Id.Value,
-                video.Title,
-                video.Author?.ChannelTitle,
+                string.IsNullOrWhiteSpace(video.Title) ? fallbackTitle : video.Title,
+                string.IsNullOrWhiteSpace(video.Author?.ChannelTitle) ? fallbackAuthor : video.Author.ChannelTitle,
                 video.Thumbnails,
                 resolvedDuration);
         }
+        catch (YoutubeExplodeException ex) when (!cancellationToken.IsCancellationRequested)
+        {
+            _logger.LogWarning(ex, "Skipping unavailable or unplayable playlist video {VideoId}.", videoId.Value);
+            return null;
+        }
         catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
         {
-            _logger.LogWarning(ex, "Skipping unavailable or unplayable playlist video {VideoId}.", item.Id.Value);
+            _logger.LogWarning(ex, "Skipping playlist video {VideoId} due to metadata lookup error.", videoId.Value);
             return null;
         }
         finally
         {
             semaphore.Release();
         }
+    }
+
+    private async Task<(string? FeedTitle, IReadOnlyList<AtomPlaylistEntry> Entries, bool Failed)> TryFetchAtomFeedAsync(
+        string playlistId,
+        CancellationToken cancellationToken)
+    {
+        var feedUrl = $"https://www.youtube.com/feeds/videos.xml?playlist_id={Uri.EscapeDataString(playlistId)}";
+        try
+        {
+            var httpClient = _httpClientFactory?.CreateClient(nameof(YouTubeImportService)) ?? FallbackHttpClient;
+            using var request = new HttpRequestMessage(HttpMethod.Get, feedUrl);
+            request.Headers.Accept.ParseAdd("application/atom+xml, application/xml, text/xml");
+
+            using var response = await httpClient.SendAsync(request, HttpCompletionOption.ResponseContentRead, cancellationToken);
+            if (!response.IsSuccessStatusCode)
+            {
+                _logger.LogWarning(
+                    "Atom feed fallback returned status {StatusCode} for playlist {PlaylistId}.",
+                    (int)response.StatusCode,
+                    playlistId);
+                return (null, Array.Empty<AtomPlaylistEntry>(), true);
+            }
+
+            var xmlContent = await response.Content.ReadAsStringAsync(cancellationToken);
+            var (title, entries) = ParseAtomFeedXml(xmlContent, MaxPlaylistItems);
+            return (title, entries, false);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Atom feed fallback failed for playlist {PlaylistId}.", playlistId);
+            return (null, Array.Empty<AtomPlaylistEntry>(), true);
+        }
+    }
+
+    internal sealed record AtomPlaylistEntry(string VideoId, string? Title, string? Author);
+
+    internal static (string? FeedTitle, IReadOnlyList<AtomPlaylistEntry> Entries) ParseAtomFeedXml(
+        string xmlContent,
+        int maxItems = MaxPlaylistItems)
+    {
+        if (string.IsNullOrWhiteSpace(xmlContent))
+        {
+            return (null, Array.Empty<AtomPlaylistEntry>());
+        }
+
+        using var stringReader = new StringReader(xmlContent);
+        using var xmlReader = XmlReader.Create(stringReader, new XmlReaderSettings
+        {
+            DtdProcessing = DtdProcessing.Prohibit
+        });
+
+        var doc = XDocument.Load(xmlReader, LoadOptions.None);
+        var root = doc.Root;
+        if (root is null)
+        {
+            return (null, Array.Empty<AtomPlaylistEntry>());
+        }
+
+        XNamespace atomNs = "http://www.w3.org/2005/Atom";
+        XNamespace ytNs = "http://www.youtube.com/xml/schemas/2015";
+
+        var feedTitle = root.Element(atomNs + "title")?.Value?.Trim();
+        if (string.IsNullOrWhiteSpace(feedTitle))
+        {
+            feedTitle = null;
+        }
+
+        var entries = new List<AtomPlaylistEntry>();
+        var seenIds = new HashSet<string>(StringComparer.Ordinal);
+
+        foreach (var entry in root.Elements(atomNs + "entry"))
+        {
+            var rawVideoId = entry.Element(ytNs + "videoId")?.Value?.Trim();
+            if (string.IsNullOrWhiteSpace(rawVideoId))
+            {
+                var atomId = entry.Element(atomNs + "id")?.Value?.Trim();
+                if (!string.IsNullOrEmpty(atomId) && atomId.StartsWith("yt:video:", StringComparison.OrdinalIgnoreCase))
+                {
+                    rawVideoId = atomId["yt:video:".Length..].Trim();
+                }
+            }
+
+            if (string.IsNullOrWhiteSpace(rawVideoId) || VideoId.TryParse(rawVideoId) is not { } validVideoId)
+            {
+                continue;
+            }
+
+            if (!seenIds.Add(validVideoId.Value))
+            {
+                continue;
+            }
+
+            var title = entry.Element(atomNs + "title")?.Value?.Trim();
+            var author = entry.Element(atomNs + "author")?.Element(atomNs + "name")?.Value?.Trim();
+
+            entries.Add(new AtomPlaylistEntry(validVideoId.Value, title, author));
+            if (entries.Count >= maxItems)
+            {
+                break;
+            }
+        }
+
+        return (feedTitle, entries);
     }
 
     private static async Task<PlaylistImportResult> ImportSingleVideoAsync(

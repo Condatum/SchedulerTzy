@@ -22,6 +22,8 @@ public interface IChannelStudioService
 
     Task<IReadOnlyList<VideoItem>> UpsertImportedVideosAsync(IReadOnlyList<ImportedVideoDto> dtos, string? playlistId, CancellationToken ct = default);
 
+    Task<IReadOnlyList<VideoItem>> GetRecentVideosAsync(int limit = 50, CancellationToken ct = default);
+
     Task<(bool Success, string? Error, int ScheduledCount)> SchedulePlaylistBlockAsync(
         Guid channelId,
         string ownerId,
@@ -29,6 +31,7 @@ public interface IChannelStudioService
         int startSecondOfDay,
         DaysOfWeekMask daysMask,
         bool replaceOverlaps,
+        bool loopToFillDay = false,
         CancellationToken ct = default);
 
     Task<(bool Success, string? Error)> AddSingleSlotAsync(

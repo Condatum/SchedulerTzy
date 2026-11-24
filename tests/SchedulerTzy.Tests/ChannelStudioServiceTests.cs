@@ -442,6 +442,75 @@ public sealed class ChannelStudioServiceTests : IAsyncLifetime
         Assert.Empty(loadedAfterClear.Slots);
     }
 
+    [Fact]
+    public async Task SchedulePlaylistBlockAsync_WithLoopToFillDay_TilesPlaylistAcross24Hours()
+    {
+        var channel = await CreateChannelAsync(112, "loop-24-7");
+        var videos = await SeedVideosAsync(
+            ("vid_l1", "Loop One", 300),
+            ("vid_l2", "Loop Two", 600));
+
+        // 900s combined per cycle -> 96 cycles = 86,400s (192 slots), wrapping past midnight.
+        var result = await _sut.SchedulePlaylistBlockAsync(
+            channel.Id,
+            OwnerOneId,
+            [videos[0].Id, videos[1].Id],
+            startSecondOfDay: 50_400,
+            daysMask: DaysOfWeekMask.EveryDay,
+            replaceOverlaps: true,
+            loopToFillDay: true);
+
+        Assert.True(result.Success);
+        Assert.Null(result.Error);
+        Assert.Equal(192, result.ScheduledCount);
+
+        var loaded = await _sut.GetChannelForEditorAsync(channel.Id, OwnerOneId);
+        Assert.NotNull(loaded);
+        Assert.Equal(192, loaded.Slots.Count);
+        Assert.Equal(86_400, loaded.Slots.Sum(s => s.DurationSeconds));
+
+        var orderedByOrder = loaded.Slots.OrderBy(s => s.SortOrder).ToList();
+        Assert.Equal(50_400, orderedByOrder[0].StartSecondOfDay);
+        Assert.Equal(videos[0].Id, orderedByOrder[0].VideoItemId);
+        Assert.Contains(orderedByOrder, s => s.StartSecondOfDay == 0 || s.StartSecondOfDay < 50_400);
+    }
+
+    [Fact]
+    public async Task SchedulePlaylistBlockAsync_WithLoopToFillDay_StopsBeforeExceeding24Hours()
+    {
+        var channel = await CreateChannelAsync(113, "loop-cap");
+        var videos = await SeedVideosAsync(("vid_cap", "Thousand Second Clip", 1000));
+
+        var result = await _sut.SchedulePlaylistBlockAsync(
+            channel.Id,
+            OwnerOneId,
+            [videos[0].Id],
+            startSecondOfDay: 0,
+            daysMask: DaysOfWeekMask.EveryDay,
+            replaceOverlaps: true,
+            loopToFillDay: true);
+
+        Assert.True(result.Success);
+        Assert.Equal(86, result.ScheduledCount);
+    }
+
+    [Fact]
+    public async Task GetRecentVideosAsync_ReturnsOrderedVideosRespectingLimit()
+    {
+        await SeedVideosAsync(
+            ("vid_z", "Zulu Track", 120),
+            ("vid_a", "Alpha Track", 240),
+            ("vid_m", "Mike Track", 180));
+
+        var topTwo = await _sut.GetRecentVideosAsync(limit: 2);
+
+        Assert.Equal(2, topTwo.Count);
+        Assert.Equal("Alpha Track", topTwo[0].Title);
+        Assert.Equal("Mike Track", topTwo[1].Title);
+
+        Assert.Empty(await _sut.GetRecentVideosAsync(limit: 0));
+    }
+
     private Task<Channel> CreateChannelAsync(int number, string slug) =>
         _sut.CreateChannelAsync(OwnerOneId, new ChannelFormModel
         {
@@ -485,12 +554,13 @@ public sealed class ChannelStudioServiceTests : IAsyncLifetime
             int startingSortOrder = 0)
         {
             var result = new List<ScheduleSlot>();
-            var cursor = startSecondOfDay;
+            var cursor = Math.Clamp(startSecondOfDay, 0, SecondsPerDay - 1);
+            var totalBlockSeconds = 0;
             var sortOrder = startingSortOrder;
 
             foreach (var video in videos)
             {
-                if (cursor + video.DurationSeconds > SecondsPerDay)
+                if (video.DurationSeconds <= 0 || totalBlockSeconds + video.DurationSeconds > SecondsPerDay)
                 {
                     break;
                 }
@@ -501,12 +571,13 @@ public sealed class ChannelStudioServiceTests : IAsyncLifetime
                     ChannelId = channelId,
                     VideoItemId = video.Id,
                     DaysOfWeekMask = daysMask,
-                    StartSecondOfDay = cursor,
+                    StartSecondOfDay = cursor % SecondsPerDay,
                     DurationSeconds = video.DurationSeconds,
                     SortOrder = sortOrder++
                 });
 
                 cursor += video.DurationSeconds;
+                totalBlockSeconds += video.DurationSeconds;
             }
 
             return result;

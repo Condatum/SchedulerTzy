@@ -84,6 +84,7 @@ public sealed class ChannelFormModel
     public string Category { get; set; } = "Entertainment";
     public string TimeZoneId { get; set; } = "Asia/Manila";
     public bool IsPublic { get; set; } = true;
+    public string? InitialPlaylistUrl { get; set; }
 }
 
 public sealed class PlaylistImportFormModel
@@ -96,6 +97,7 @@ public sealed class ScheduleBlockFormModel
     public string StartTime { get; set; } = "18:00";
     public DaysOfWeekMask DaysOfWeekMask { get; set; } = DaysOfWeekMask.EveryDay;
     public bool ReplaceOverlaps { get; set; } = true;
+    public bool LoopToFillDay { get; set; } = true;
 }
 
 public sealed class SingleSlotFormModel
