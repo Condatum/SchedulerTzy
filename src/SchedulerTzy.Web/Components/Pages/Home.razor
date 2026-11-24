@@ -1,7 +1,670 @@
 @page "/"
+@page "/watch/{Slug?}"
+@rendermode InteractiveServer
+@using System.Globalization
+@inject IChannelStudioService ChannelStudioService
+@inject IBroadcastScheduleEngine ScheduleEngine
+@inject TunerStateContainer TunerState
+@inject NavigationManager Navigation
+@inject TwMerge TwMerge
+@implements IAsyncDisposable
 
-<PageTitle>SchedulerTzy</PageTitle>
+<PageTitle>@GetPageTitle()</PageTitle>
 
-<main class="p-8">
-    <h1 class="text-2xl font-bold">SchedulerTzy Foundation</h1>
-</main>
+<div class="mx-auto max-w-7xl px-4 py-6 sm:px-6">
+    @if (_isLoading)
+    {
+        <div class="grid grid-cols-1 gap-6 lg:grid-cols-12">
+            <div class="space-y-4 lg:col-span-8">
+                <div class="aspect-video w-full animate-pulse rounded-2xl border border-zinc-800 bg-zinc-900"></div>
+                <div class="h-16 animate-pulse rounded-xl border border-zinc-800 bg-zinc-900"></div>
+            </div>
+            <div class="space-y-3 lg:col-span-4">
+                <div class="h-64 animate-pulse rounded-2xl border border-zinc-800 bg-zinc-900"></div>
+            </div>
+        </div>
+    }
+    else if (_channelNotFound)
+    {
+        <div class="mx-auto max-w-xl py-10">
+            <LumexCard Radius="Radius.Large" Shadow="Shadow.Medium" Class="border border-zinc-800 bg-zinc-900">
+                <LumexCardBody Class="space-y-4 p-6 text-center">
+                    <div class="smpte-bars mx-auto h-3 w-full rounded"></div>
+                    <h1 class="text-xl font-bold text-zinc-50">Channel "@Slug" Not Found</h1>
+                    <p class="text-sm text-zinc-400">
+                        This channel frequency is unavailable or not set to public broadcast.
+                    </p>
+                    <div class="flex flex-wrap justify-center gap-3">
+                        <LumexButton Color="ThemeColor.Primary"
+                                     Variant="Variant.Solid"
+                                     OnClick="@(() => Navigation.NavigateTo("/"))">
+                            Tune to Default Channel
+                        </LumexButton>
+                        <a href="/guide"
+                           class="inline-flex items-center justify-center rounded-xl border border-zinc-700 bg-zinc-800 px-4 py-2 text-sm font-semibold text-zinc-100 transition hover:bg-zinc-700">
+                            Open TV Guide
+                        </a>
+                    </div>
+                </LumexCardBody>
+            </LumexCard>
+        </div>
+    }
+    else if (_activeChannel is null || _broadcastState is null)
+    {
+        <div class="mx-auto max-w-xl py-12">
+            <LumexCard Radius="Radius.Large" Shadow="Shadow.Medium" Class="border border-zinc-800 bg-zinc-900">
+                <LumexCardBody Class="space-y-4 p-8 text-center">
+                    <div class="smpte-bars mx-auto h-3 w-full rounded"></div>
+                    <h1 class="text-xl font-bold text-zinc-50">No Public Broadcast Channels Available</h1>
+                    <p class="text-sm text-zinc-400">
+                        Head to Network Studio to create your first live TV channel and schedule YouTube videos.
+                    </p>
+                    <div class="flex justify-center gap-3">
+                        <a href="/studio"
+                           class="inline-flex items-center justify-center rounded-xl bg-sky-500 px-4 py-2 text-sm font-semibold text-zinc-950 transition hover:bg-sky-400">
+                            Open Network Studio
+                        </a>
+                    </div>
+                </LumexCardBody>
+            </LumexCard>
+        </div>
+    }
+    else
+    {
+        <div class="grid grid-cols-1 gap-6 lg:grid-cols-12">
+            @* Primary Broadcast Monitor & Controls *@
+            <div class="space-y-4 lg:col-span-8">
+                <h1 class="sr-only">
+                    CH @_broadcastState.ChannelNumber @_broadcastState.ChannelName · Live TV
+                </h1>
+
+                <TvPlayerScreen @ref="_playerScreen"
+                                State="_broadcastState"
+                                IsMuted="TunerState.IsMuted"
+                                Volume="TunerState.Volume"
+                                OnToggleMute="ToggleMute"
+                                OnVolumeChanged="SetVolume"
+                                OnProgramEnded="HandleProgramEndedAsync"
+                                OnResync="HandleManualResyncAsync" />
+
+                @* Remote Control Bar *@
+                <div class="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-zinc-800/90 bg-zinc-900/85 px-4 py-3 shadow-lg">
+                    <div class="flex items-center gap-2">
+                        <LumexButton Color="ThemeColor.Default"
+                                     Variant="Variant.Flat"
+                                     Size="Size.Small"
+                                     Disabled="@(_publicChannels.Count <= 1)"
+                                     OnClick="TunePreviousChannel">
+                            CH -
+                        </LumexButton>
+
+                        <span class="tv-clock rounded-lg border border-zinc-700/80 bg-zinc-950 px-3 py-1 font-mono text-xs font-bold tracking-wider text-zinc-100">
+                            CH @_broadcastState.ChannelNumber
+                        </span>
+
+                        <LumexButton Color="ThemeColor.Default"
+                                     Variant="Variant.Flat"
+                                     Size="Size.Small"
+                                     Disabled="@(_publicChannels.Count <= 1)"
+                                     OnClick="TuneNextChannel">
+                            CH +
+                        </LumexButton>
+                    </div>
+
+                    <div class="flex flex-wrap items-center gap-2.5 sm:gap-3">
+                        <LumexButton Color="@(TunerState.IsMuted ? ThemeColor.Warning : ThemeColor.Default)"
+                                     Variant="Variant.Flat"
+                                     Size="Size.Small"
+                                     OnClick="ToggleMute">
+                            @(TunerState.IsMuted ? "Unmute" : "Mute")
+                        </LumexButton>
+
+                        <label for="tv-volume-slider" class="flex items-center gap-2 text-xs text-zinc-300">
+                            <span class="sr-only text-zinc-400 sm:not-sr-only">Vol</span>
+                            <input id="tv-volume-slider"
+                                   type="range"
+                                   min="0"
+                                   max="100"
+                                   value="@TunerState.Volume"
+                                   @oninput="HandleVolumeInput"
+                                   aria-label="Broadcast volume"
+                                   class="broadcast-range h-2 w-20 cursor-pointer sm:w-24" />
+                            <span class="tv-clock w-8 text-right font-mono text-[11px] text-zinc-400">
+                                @TunerState.Volume%
+                            </span>
+                        </label>
+
+                        <LumexButton Color="ThemeColor.Primary"
+                                     Variant="Variant.Flat"
+                                     Size="Size.Small"
+                                     Disabled="@(!_broadcastState.IsOnAir)"
+                                     OnClick="SyncToLiveNowAsync">
+                            Sync to Live
+                        </LumexButton>
+
+                        <a href="/guide"
+                           class="inline-flex h-8 items-center rounded-lg border border-zinc-700 bg-zinc-800/80 px-3 text-xs font-semibold text-zinc-100 transition hover:border-sky-500/60 hover:bg-zinc-800">
+                            TV Guide
+                        </a>
+                    </div>
+                </div>
+
+                @* Now Airing & Up Next Cards *@
+                <div class="grid grid-cols-1 gap-4 md:grid-cols-2">
+                    <LumexCard Radius="Radius.Large"
+                               Shadow="Shadow.Small"
+                               Class="border border-zinc-800/90 bg-zinc-900/75">
+                        <LumexCardHeader Class="justify-between border-b border-zinc-800/80 px-4 py-3">
+                            <div class="flex items-center gap-2">
+                                <LumexChip Color="@(_broadcastState.IsOnAir ? ThemeColor.Danger : ThemeColor.Warning)"
+                                           Variant="ChipVariant.Flat"
+                                           Size="Size.Small">
+                                    @(_broadcastState.IsOnAir ? "Now Airing" : "Off-Air")
+                                </LumexChip>
+                                <span class="text-xs font-medium text-zinc-400">@_activeChannel.Category</span>
+                            </div>
+                            <span class="tv-clock font-mono text-xs text-zinc-400">
+                                @_broadcastState.ChannelLocalNow.ToString("HH:mm:ss", CultureInfo.InvariantCulture)
+                            </span>
+                        </LumexCardHeader>
+
+                        <LumexCardBody Class="space-y-3 p-4">
+                            @if (_broadcastState.IsOnAir && _broadcastState.NowPlaying is { } nowPlaying)
+                            {
+                                <div>
+                                    <h2 class="text-base font-bold leading-snug text-zinc-50">
+                                        @nowPlaying.Title
+                                    </h2>
+                                    @if (!string.IsNullOrWhiteSpace(nowPlaying.Author))
+                                    {
+                                        <p class="mt-0.5 text-xs text-zinc-400">@nowPlaying.Author</p>
+                                    }
+                                </div>
+
+                                <div class="tv-clock flex flex-wrap items-center justify-between gap-2 text-xs text-zinc-400">
+                                    <span>
+                                        Slot @FormatTimeOfDay(nowPlaying.StartSecondOfDay)–@FormatTimeOfDay(nowPlaying.StartSecondOfDay + nowPlaying.DurationSeconds)
+                                    </span>
+                                    <span>
+                                        @FormatDuration(nowPlaying.SeekOffsetSeconds) / @FormatDuration(nowPlaying.DurationSeconds)
+                                        · <strong class="text-zinc-200">@FormatDuration(nowPlaying.RemainingSeconds)</strong> left
+                                    </span>
+                                </div>
+
+                                <LumexProgress Value="@GetSlotProgressPercent(nowPlaying)"
+                                               MinValue="0"
+                                               MaxValue="100"
+                                               Color="ThemeColor.Danger"
+                                               Size="Size.Small"
+                                               Radius="Radius.Full"
+                                               ShowValueLabel="true"
+                                               Label="Broadcast Progress" />
+                            }
+                            else
+                            {
+                                <div class="space-y-1.5">
+                                    <h2 class="text-base font-bold text-zinc-100">Off-Air Standby</h2>
+                                    <p class="text-xs leading-relaxed text-zinc-400">
+                                        @(!string.IsNullOrWhiteSpace(_activeChannel.Description)
+                                            ? _activeChannel.Description
+                                            : "No program is scheduled in the current time window.")
+                                    </p>
+                                    <p class="tv-clock text-[11px] text-zinc-500">
+                                        Timezone: @_broadcastState.TimeZoneId
+                                    </p>
+                                </div>
+                            }
+                        </LumexCardBody>
+                    </LumexCard>
+
+                    <LumexCard Radius="Radius.Large"
+                               Shadow="Shadow.Small"
+                               Class="border border-zinc-800/90 bg-zinc-900/75">
+                        <LumexCardHeader Class="justify-between border-b border-zinc-800/80 px-4 py-3">
+                            <span class="text-xs font-bold tracking-wider text-zinc-300 uppercase">Up Next</span>
+                            @if (_broadcastState.UpNext is { } nextHeader)
+                            {
+                                <span class="tv-clock rounded-md border border-sky-500/30 bg-sky-500/10 px-2 py-0.5 font-mono text-[11px] font-semibold text-sky-300">
+                                    Starts in @FormatCountdown(nextHeader.StartsInSeconds)
+                                </span>
+                            }
+                        </LumexCardHeader>
+
+                        <LumexCardBody Class="p-4">
+                            @if (_broadcastState.UpNext is { } upNext)
+                            {
+                                <div class="flex items-start gap-3">
+                                    @if (!string.IsNullOrWhiteSpace(upNext.ThumbnailUrl))
+                                    {
+                                        <img src="@upNext.ThumbnailUrl"
+                                             alt=""
+                                             width="112"
+                                             height="63"
+                                             loading="lazy"
+                                             class="h-16 w-28 shrink-0 rounded-lg border border-zinc-800 bg-zinc-950 object-cover" />
+                                    }
+                                    <div class="min-w-0 flex-1 space-y-1">
+                                        <h3 class="line-clamp-2 text-sm font-semibold text-zinc-100">
+                                            @upNext.Title
+                                        </h3>
+                                        <p class="tv-clock text-xs text-zinc-400">
+                                            Airs at @FormatTimeOfDay(upNext.StartSecondOfDay) · @FormatDuration(upNext.DurationSeconds)
+                                        </p>
+                                    </div>
+                                </div>
+                            }
+                            else
+                            {
+                                <p class="text-xs text-zinc-400">
+                                    No upcoming programs scheduled for this channel yet.
+                                </p>
+                            }
+                        </LumexCardBody>
+                    </LumexCard>
+                </div>
+            </div>
+
+            @* Channel Surf Sidebar *@
+            <aside class="lg:col-span-4" aria-label="Channel Surf Sidebar">
+                <div class="rounded-2xl border border-zinc-800/90 bg-zinc-900/70 p-4 shadow-lg">
+                    <div class="mb-3 flex items-center justify-between gap-2 border-b border-zinc-800 pb-3">
+                        <div>
+                            <h2 class="text-sm font-bold tracking-wide text-zinc-100 uppercase">
+                                Network Channels
+                            </h2>
+                            <p class="text-xs text-zinc-400">
+                                @_publicChannels.Count live broadcast feed@(_publicChannels.Count == 1 ? "" : "s")
+                            </p>
+                        </div>
+                        <a href="/guide"
+                           class="text-xs font-semibold text-sky-400 transition hover:text-sky-300">
+                            24h Guide →
+                        </a>
+                    </div>
+
+                    <div class="space-y-2.5">
+                        @foreach (var channel in _publicChannels)
+                        {
+                            var isCurrent = channel.Id == _activeChannel.Id;
+                            _sidebarStates.TryGetValue(channel.Id, out var sideState);
+                            var isChannelLive = sideState is { IsOnAir: true, NowPlaying: not null };
+
+                            <a href="@($"/watch/{channel.Slug}")"
+                               class="@GetSidebarChannelClass(isCurrent)">
+                                <div class="flex items-center justify-between gap-2">
+                                    <div class="flex min-w-0 items-center gap-2">
+                                        <span class="tv-clock shrink-0 rounded-md border border-zinc-700 bg-zinc-950 px-2 py-0.5 font-mono text-xs font-bold text-zinc-100">
+                                            CH @channel.ChannelNumber
+                                        </span>
+                                        <span class="epg-slot-title text-sm font-semibold text-zinc-100">
+                                            @channel.Name
+                                        </span>
+                                    </div>
+
+                                    @if (isCurrent)
+                                    {
+                                        <span class="shrink-0 rounded-full bg-sky-500/20 px-2 py-0.5 text-[10px] font-bold tracking-wider text-sky-300 uppercase">
+                                            Tuned
+                                        </span>
+                                    }
+                                    else if (isChannelLive)
+                                    {
+                                        <span class="inline-flex shrink-0 items-center gap-1 text-[10px] font-semibold text-red-400 uppercase">
+                                            <span class="h-1.5 w-1.5 rounded-full bg-red-500"></span>
+                                            Live
+                                        </span>
+                                    }
+                                    else
+                                    {
+                                        <span class="shrink-0 text-[10px] font-semibold text-amber-400 uppercase">
+                                            Standby
+                                        </span>
+                                    }
+                                </div>
+
+                                <div class="mt-2 min-w-0">
+                                    @if (sideState is { IsOnAir: true, NowPlaying: { } sideNow })
+                                    {
+                                        <p class="epg-slot-title text-xs font-medium text-zinc-200" title="@sideNow.Title">
+                                            @sideNow.Title
+                                        </p>
+                                        <p class="tv-clock mt-0.5 text-[11px] text-zinc-400">
+                                            @FormatDuration(sideNow.RemainingSeconds) remaining · @channel.Category
+                                        </p>
+                                    }
+                                    else if (sideState?.UpNext is { } sideUpNext)
+                                    {
+                                        <p class="epg-slot-title text-xs text-zinc-400" title="@sideUpNext.Title">
+                                            Off-Air · Next: @sideUpNext.Title
+                                        </p>
+                                        <p class="tv-clock mt-0.5 text-[11px] text-zinc-500">
+                                            Starts in @FormatCountdown(sideUpNext.StartsInSeconds)
+                                        </p>
+                                    }
+                                    else
+                                    {
+                                        <p class="text-xs text-zinc-500">Off-Air · @channel.Category</p>
+                                    }
+                                </div>
+                            </a>
+                        }
+                    </div>
+                </div>
+            </aside>
+        </div>
+    }
+</div>
+
+@code {
+    [Parameter]
+    public string? Slug { get; set; }
+
+    private TvPlayerScreen? _playerScreen;
+    private List<Channel> _publicChannels = [];
+    private readonly Dictionary<string, Channel> _channelsWithSchedulesBySlug = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<Guid, BroadcastState> _sidebarStates = new();
+
+    private Channel? _activeChannel;
+    private BroadcastState? _broadcastState;
+    private bool _justInitialized;
+    private bool _isLoading = true;
+    private bool _channelNotFound;
+
+    private PeriodicTimer? _timer;
+    private CancellationTokenSource? _cts;
+    private Task? _timerLoopTask;
+    private int _tickCounter;
+    private bool _disposed;
+
+    protected override async Task OnInitializedAsync()
+    {
+        var channels = await ChannelStudioService.GetPublicChannelsAsync();
+        _publicChannels = channels.OrderBy(c => c.ChannelNumber).ToList();
+
+        foreach (var ch in _publicChannels)
+        {
+            var detailed = await ChannelStudioService.GetChannelWithScheduleBySlugAsync(ch.Slug);
+            if (detailed is not null)
+            {
+                _channelsWithSchedulesBySlug[detailed.Slug] = detailed;
+            }
+        }
+
+        _justInitialized = true;
+    }
+
+    protected override async Task OnParametersSetAsync()
+    {
+        var skipDuplicateActiveFetch = _justInitialized;
+        _justInitialized = false;
+
+        _isLoading = true;
+        _channelNotFound = false;
+
+        if (_publicChannels.Count == 0)
+        {
+            _activeChannel = null;
+            _broadcastState = null;
+            _isLoading = false;
+            return;
+        }
+
+        Channel? targetMeta;
+        if (string.IsNullOrWhiteSpace(Slug))
+        {
+            targetMeta = _publicChannels[0];
+        }
+        else
+        {
+            targetMeta = _publicChannels.FirstOrDefault(
+                c => string.Equals(c.Slug, Slug.Trim(), StringComparison.OrdinalIgnoreCase));
+        }
+
+        if (targetMeta is null)
+        {
+            var direct = await ChannelStudioService.GetChannelWithScheduleBySlugAsync(Slug!);
+            if (direct is { IsPublic: true })
+            {
+                _channelsWithSchedulesBySlug[direct.Slug] = direct;
+                _activeChannel = direct;
+            }
+            else
+            {
+                _activeChannel = null;
+                _broadcastState = null;
+                _channelNotFound = true;
+                _isLoading = false;
+                return;
+            }
+        }
+        else if (skipDuplicateActiveFetch && _channelsWithSchedulesBySlug.TryGetValue(targetMeta.Slug, out var cached))
+        {
+            _activeChannel = cached;
+        }
+        else
+        {
+            var freshActive = await ChannelStudioService.GetChannelWithScheduleBySlugAsync(targetMeta.Slug);
+            _activeChannel = freshActive ?? targetMeta;
+            _channelsWithSchedulesBySlug[_activeChannel.Slug] = _activeChannel;
+        }
+
+        TunerState.SetChannelSlug(_activeChannel.Slug);
+        RefreshBroadcastStates(DateTimeOffset.UtcNow);
+        _isLoading = false;
+    }
+
+    protected override Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender && !_disposed && _timer is null)
+        {
+            _cts = new CancellationTokenSource();
+            _timer = new PeriodicTimer(TimeSpan.FromSeconds(1));
+            _timerLoopTask = RunBroadcastClockAsync(_cts.Token);
+        }
+
+        return Task.CompletedTask;
+    }
+
+    private async Task RunBroadcastClockAsync(CancellationToken ct)
+    {
+        try
+        {
+            while (_timer is not null && await _timer.WaitForNextTickAsync(ct))
+            {
+                await InvokeAsync(async () =>
+                {
+                    if (_disposed || _activeChannel is null)
+                    {
+                        return;
+                    }
+
+                    var previousSlotId = _broadcastState?.NowPlaying?.SlotId;
+                    RefreshBroadcastStates(DateTimeOffset.UtcNow);
+                    var currentSlotId = _broadcastState?.NowPlaying?.SlotId;
+
+                    _tickCounter++;
+                    StateHasChanged();
+
+                    if (_playerScreen is not null
+                        && _broadcastState is { IsOnAir: true }
+                        && currentSlotId is not null
+                        && currentSlotId == previousSlotId
+                        && _tickCounter % 5 == 0)
+                    {
+                        await _playerScreen.SyncToLiveAsync();
+                    }
+                });
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // Normal shutdown when user navigates away or circuit closes.
+        }
+    }
+
+    private void RefreshBroadcastStates(DateTimeOffset utcNow)
+    {
+        if (_activeChannel is not null)
+        {
+            var activeSlots = _activeChannel.Slots.ToList();
+            _broadcastState = ScheduleEngine.GetBroadcastState(_activeChannel, activeSlots, utcNow);
+            _sidebarStates[_activeChannel.Id] = _broadcastState;
+        }
+
+        foreach (var ch in _publicChannels)
+        {
+            if (_activeChannel is not null && ch.Id == _activeChannel.Id)
+            {
+                continue;
+            }
+
+            if (_channelsWithSchedulesBySlug.TryGetValue(ch.Slug, out var detailed))
+            {
+                _sidebarStates[ch.Id] = ScheduleEngine.GetBroadcastState(detailed, detailed.Slots.ToList(), utcNow);
+            }
+            else
+            {
+                _sidebarStates[ch.Id] = ScheduleEngine.GetBroadcastState(ch, Array.Empty<ScheduleSlot>(), utcNow);
+            }
+        }
+    }
+
+    private void TunePreviousChannel()
+    {
+        if (_publicChannels.Count <= 1 || _activeChannel is null)
+        {
+            return;
+        }
+
+        var idx = _publicChannels.FindIndex(c => c.Id == _activeChannel.Id);
+        var prevIdx = idx <= 0 ? _publicChannels.Count - 1 : idx - 1;
+        Navigation.NavigateTo($"/watch/{_publicChannels[prevIdx].Slug}");
+    }
+
+    private void TuneNextChannel()
+    {
+        if (_publicChannels.Count <= 1 || _activeChannel is null)
+        {
+            return;
+        }
+
+        var idx = _publicChannels.FindIndex(c => c.Id == _activeChannel.Id);
+        var nextIdx = idx < 0 || idx >= _publicChannels.Count - 1 ? 0 : idx + 1;
+        Navigation.NavigateTo($"/watch/{_publicChannels[nextIdx].Slug}");
+    }
+
+    private void ToggleMute() => TunerState.SetMuted(!TunerState.IsMuted);
+
+    private void SetVolume(int volume) => TunerState.SetVolume(volume);
+
+    private void HandleVolumeInput(ChangeEventArgs args)
+    {
+        if (int.TryParse(Convert.ToString(args.Value, CultureInfo.InvariantCulture), NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed))
+        {
+            TunerState.SetVolume(parsed);
+        }
+    }
+
+    private async Task SyncToLiveNowAsync()
+    {
+        RefreshBroadcastStates(DateTimeOffset.UtcNow);
+        StateHasChanged();
+
+        if (_playerScreen is not null)
+        {
+            await _playerScreen.SyncToLiveAsync();
+        }
+    }
+
+    private async Task HandleProgramEndedAsync()
+    {
+        RefreshBroadcastStates(DateTimeOffset.UtcNow);
+        StateHasChanged();
+
+        if (_playerScreen is not null && _broadcastState is { IsOnAir: true })
+        {
+            await _playerScreen.SyncToLiveAsync();
+        }
+    }
+
+    private Task HandleManualResyncAsync()
+    {
+        RefreshBroadcastStates(DateTimeOffset.UtcNow);
+        StateHasChanged();
+        return Task.CompletedTask;
+    }
+
+    private string GetPageTitle() => _broadcastState is null
+        ? "SchedulerTzy · Live TV Network"
+        : $"CH {_broadcastState.ChannelNumber} {_broadcastState.ChannelName} · SchedulerTzy";
+
+    private string GetSidebarChannelClass(bool isCurrent) => TwMerge.Merge(
+        "block rounded-xl border p-3 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-400",
+        isCurrent
+            ? "border-sky-500/60 bg-sky-950/30 ring-1 ring-sky-500/30"
+            : "border-zinc-800/90 bg-zinc-950/60 hover:border-zinc-700 hover:bg-zinc-900/90") ?? string.Empty;
+
+    private static double GetSlotProgressPercent(NowPlayingProgram nowPlaying)
+    {
+        if (nowPlaying.DurationSeconds <= 0)
+        {
+            return 0;
+        }
+
+        return Math.Clamp((double)nowPlaying.SeekOffsetSeconds / nowPlaying.DurationSeconds * 100.0, 0, 100);
+    }
+
+    private static string FormatTimeOfDay(int secondOfDay)
+    {
+        var normalized = ((secondOfDay % 86_400) + 86_400) % 86_400;
+        var ts = TimeSpan.FromSeconds(normalized);
+        return $"{ts.Hours:00}:{ts.Minutes:00}";
+    }
+
+    private static string FormatDuration(int seconds)
+    {
+        var ts = TimeSpan.FromSeconds(Math.Max(0, seconds));
+        return ts.TotalHours >= 1
+            ? $"{(int)ts.TotalHours}:{ts.Minutes:00}:{ts.Seconds:00}"
+            : $"{ts.Minutes}:{ts.Seconds:00}";
+    }
+
+    private static string FormatCountdown(int totalSeconds)
+    {
+        var ts = TimeSpan.FromSeconds(Math.Max(0, totalSeconds));
+        return $"{(int)ts.TotalHours:00}:{ts.Minutes:00}:{ts.Seconds:00}";
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _disposed = true;
+
+        if (_cts is not null)
+        {
+            await _cts.CancelAsync();
+        }
+
+        _timer?.Dispose();
+        _timer = null;
+
+        if (_timerLoopTask is not null)
+        {
+            try
+            {
+                await _timerLoopTask;
+            }
+            catch (OperationCanceledException)
+            {
+                // Expected during teardown.
+            }
+        }
+
+        _cts?.Dispose();
+        _cts = null;
+    }
+}

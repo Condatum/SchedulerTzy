@@ -1,0 +1,18 @@
+@inherits LayoutComponentBase
+
+<LumexThemeProvider />
+
+<div class="flex min-h-screen flex-col bg-zinc-950 text-zinc-100">
+    <NavBar />
+
+    <main class="flex-1">
+        @Body
+    </main>
+
+    <footer class="border-t border-zinc-800/80 bg-zinc-950/90 py-4 text-xs text-zinc-500">
+        <div class="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-2 px-4 sm:px-6">
+            <span class="font-medium text-zinc-400">SchedulerTzy · Live Network</span>
+            <span>Wall-clock synchronized broadcast playback &amp; 24-hour EPG</span>
+        </div>
+    </footer>
+</div>

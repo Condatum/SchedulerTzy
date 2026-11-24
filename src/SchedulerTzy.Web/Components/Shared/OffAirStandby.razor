@@ -1,0 +1,85 @@
+@using System.Globalization
+
+@if (State is not null)
+{
+    <div class="relative flex h-full w-full items-center justify-center overflow-hidden bg-zinc-950 p-4">
+        <div class="smpte-bars absolute inset-0 opacity-90" aria-hidden="true"></div>
+        <div class="crt-scanlines absolute inset-0" aria-hidden="true"></div>
+        <div class="absolute inset-0 bg-zinc-950/60 backdrop-blur-[1px]" aria-hidden="true"></div>
+
+        <div class="relative z-10 w-full max-w-md rounded-2xl border border-zinc-700/80 bg-zinc-950/90 p-5 sm:p-6 text-center shadow-2xl backdrop-blur-md">
+            <div class="flex items-center justify-center gap-2">
+                <span class="inline-flex items-center gap-2 rounded-full border border-amber-500/40 bg-amber-500/15 px-3 py-1 font-mono text-[11px] font-bold tracking-widest text-amber-300 uppercase">
+                    <span class="h-2 w-2 rounded-full bg-amber-400"></span>
+                    OFF-AIR / STANDBY
+                </span>
+            </div>
+
+            <h2 class="mt-3 text-base sm:text-lg font-bold tracking-tight text-zinc-50">
+                CH @State.ChannelNumber · @State.ChannelName
+            </h2>
+
+            <p class="tv-clock mt-1 font-mono text-xs text-zinc-400">
+                Station Time: @State.ChannelLocalNow.ToString("HH:mm:ss", CultureInfo.InvariantCulture) · @State.TimeZoneId
+            </p>
+
+            <div class="my-4 border-t border-zinc-800/90"></div>
+
+            @if (State.UpNext is { } upNext)
+            {
+                <p class="text-[11px] font-semibold tracking-widest text-zinc-400 uppercase">
+                    Next Scheduled Broadcast
+                </p>
+                <p class="mt-1.5 line-clamp-2 text-sm sm:text-base font-semibold text-zinc-100">
+                    @upNext.Title
+                </p>
+                <p class="tv-clock mt-1 text-xs text-zinc-400">
+                    Starts at @FormatTimeOfDay(upNext.StartSecondOfDay) · Duration @FormatDuration(upNext.DurationSeconds)
+                </p>
+
+                <div class="mt-4 inline-flex flex-col items-center rounded-xl border border-sky-500/30 bg-sky-950/40 px-5 py-2.5">
+                    <span class="text-[10px] font-semibold tracking-widest text-sky-300 uppercase">
+                        Resuming In
+                    </span>
+                    <span class="tv-clock mt-0.5 font-mono text-2xl font-extrabold tracking-wider text-sky-200">
+                        @FormatCountdown(upNext.StartsInSeconds)
+                    </span>
+                </div>
+            }
+            else
+            {
+                <p class="text-sm text-zinc-300">
+                    No upcoming broadcasts scheduled on this channel yet.
+                </p>
+            }
+        </div>
+    </div>
+}
+
+@code {
+    [Parameter]
+    public BroadcastState? State { get; set; }
+
+    private static string FormatCountdown(int totalSeconds)
+    {
+        var clamped = Math.Max(0, totalSeconds);
+        var ts = TimeSpan.FromSeconds(clamped);
+        var totalHours = (int)ts.TotalHours;
+        return $"{totalHours:00}:{ts.Minutes:00}:{ts.Seconds:00}";
+    }
+
+    private static string FormatTimeOfDay(int secondOfDay)
+    {
+        var normalized = ((secondOfDay % 86_400) + 86_400) % 86_400;
+        var ts = TimeSpan.FromSeconds(normalized);
+        return $"{ts.Hours:00}:{ts.Minutes:00}";
+    }
+
+    private static string FormatDuration(int seconds)
+    {
+        var ts = TimeSpan.FromSeconds(Math.Max(0, seconds));
+        return ts.TotalHours >= 1
+            ? $"{(int)ts.TotalHours}:{ts.Minutes:00}:{ts.Seconds:00}"
+            : $"{ts.Minutes}:{ts.Seconds:00}";
+    }
+}

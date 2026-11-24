@@ -3,3 +3,198 @@
 
 @source "../bin/lumexui/*.cs";
 @source "../Components/**/*.razor";
+
+:root {
+  color-scheme: dark;
+  --broadcast-accent: #38bdf8;
+  --broadcast-live: #ef4444;
+  --scrollbar-track: #09090b;
+  --scrollbar-thumb: #3f3f46;
+  accent-color: var(--broadcast-accent);
+  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+}
+
+/* Visually stable mixed fonts (x-height normalization across sans + monospace UI) */
+.broadcast-ui {
+  font-size-adjust: from-font;
+}
+
+@supports not (font-size-adjust: from-font) {
+  .broadcast-ui {
+    line-height: 1.5;
+  }
+}
+
+/* Steady tabular numerals for clocks, countdowns, and channel numbers */
+.tv-clock {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Isolate layout/style/paint per EPG channel row for smooth scrolling */
+.epg-channel-row {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 900px auto 88px;
+}
+
+@supports not (content-visibility: auto) {
+  .epg-channel-row {
+    contain: layout style paint;
+  }
+}
+
+/* Single-line truncation without cutting DOM text */
+.epg-slot-title {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Native top-layer modal dialog containment (never set unconditional display on dialog) */
+dialog:modal {
+  overscroll-behavior: contain;
+}
+
+dialog::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
+  background-color: rgba(0, 0, 0, 0.72);
+  backdrop-filter: blur(4px);
+}
+
+/* Scrollbar fallback for browsers without scrollbar-color */
+.epg-scroller {
+  scrollbar-color: #52525b #18181b;
+}
+
+@supports not (scrollbar-color: auto) {
+  .epg-scroller {
+    scrollbar-width: auto;
+  }
+
+  .epg-scroller::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+
+  .epg-scroller::-webkit-scrollbar-track {
+    background: var(--scrollbar-track);
+  }
+
+  .epg-scroller::-webkit-scrollbar-thumb {
+    background: var(--scrollbar-thumb);
+    border-radius: 9999px;
+  }
+}
+
+/* Brand-consistent range input with @supports fallback */
+.broadcast-range {
+  accent-color: var(--broadcast-accent);
+}
+
+@supports not (accent-color: auto) {
+  .broadcast-range {
+    -webkit-appearance: none;
+    appearance: none;
+    background: transparent;
+  }
+
+  .broadcast-range::-webkit-slider-runnable-track {
+    height: 6px;
+    border-radius: 9999px;
+    background: #3f3f46;
+  }
+
+  .broadcast-range::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 14px;
+    height: 14px;
+    border-radius: 9999px;
+    background: var(--broadcast-accent);
+    margin-top: -4px;
+  }
+
+  .broadcast-range::-moz-range-track {
+    height: 6px;
+    border-radius: 9999px;
+    background: #3f3f46;
+  }
+
+  .broadcast-range::-moz-range-progress {
+    height: 6px;
+    border-radius: 9999px;
+    background: var(--broadcast-accent);
+  }
+
+  .broadcast-range::-moz-range-thumb {
+    width: 14px;
+    height: 14px;
+    border: 0;
+    border-radius: 9999px;
+    background: var(--broadcast-accent);
+  }
+}
+
+/* Authentic SMPTE RP-219 / EG-1 broadcast color bars */
+.smpte-bars {
+  background-color: #131316;
+  background-image:
+    /* Top 67%: 7 main color bars (silver, yellow, cyan, green, magenta, red, blue) */
+    linear-gradient(
+      to right,
+      #c0c0c0 0%, #c0c0c0 14.285%,
+      #c0c000 14.285%, #c0c000 28.571%,
+      #00c0c0 28.571%, #00c0c0 42.857%,
+      #00c000 42.857%, #00c000 57.142%,
+      #c000c0 57.142%, #c000c0 71.428%,
+      #c00000 71.428%, #c00000 85.714%,
+      #0000c0 85.714%, #0000c0 100%
+    ),
+    /* Middle 8%: castellation bars (blue, black, magenta, black, cyan, black, silver) */
+    linear-gradient(
+      to right,
+      #0000c0 0%, #0000c0 14.285%,
+      #131316 14.285%, #131316 28.571%,
+      #c000c0 28.571%, #c000c0 42.857%,
+      #131316 42.857%, #131316 57.142%,
+      #00c0c0 57.142%, #00c0c0 71.428%,
+      #131316 71.428%, #131316 85.714%,
+      #c0c0c0 85.714%, #c0c0c0 100%
+    ),
+    /* Bottom 25%: -I, 100% white, +Q, black, PLUGE */
+    linear-gradient(
+      to right,
+      #00214c 0%, #00214c 17.85%,
+      #f4f4f5 17.85%, #f4f4f5 35.71%,
+      #32006a 35.71%, #32006a 53.57%,
+      #09090b 53.57%, #09090b 71.42%,
+      #040405 71.42%, #040405 76.19%,
+      #131316 76.19%, #131316 80.95%,
+      #1d1d22 80.95%, #1d1d22 85.71%,
+      #09090b 85.71%, #09090b 100%
+    );
+  background-size: 100% 67%, 100% 8%, 100% 25%;
+  background-position: 0 0, 0 72.8%, 0 100%;
+  background-repeat: no-repeat;
+}
+
+/* Subtle CRT scanline & bezel vignette overlay */
+.crt-scanlines {
+  pointer-events: none;
+  background-image:
+    radial-gradient(ellipse at center, transparent 58%, rgba(0, 0, 0, 0.45) 100%),
+    repeating-linear-gradient(
+      to bottom,
+      rgba(255, 255, 255, 0.02) 0px,
+      rgba(255, 255, 255, 0.02) 1px,
+      rgba(0, 0, 0, 0.24) 1px,
+      rgba(0, 0, 0, 0.24) 3px
+    );
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-pulse,
+  .animate-ping {
+    animation: none !important;
+  }
+}

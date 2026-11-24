@@ -1,6 +1,77 @@
 <Router AppAssembly="typeof(Program).Assembly">
     <Found Context="routeData">
-        <RouteView RouteData="routeData" />
+        <AuthorizeRouteView RouteData="routeData" DefaultLayout="typeof(MainLayout)">
+            <NotAuthorized>
+                <div class="mx-auto max-w-lg px-4 py-16">
+                    <div class="rounded-2xl border border-zinc-800 bg-zinc-900/90 p-8 shadow-2xl">
+                        <div class="mb-3 inline-flex items-center gap-2 rounded-full border border-red-500/30 bg-red-500/10 px-3 py-1 text-xs font-semibold tracking-wider text-red-400 uppercase">
+                            <span class="h-2 w-2 rounded-full bg-red-500"></span>
+                            Restricted Broadcast Control
+                        </div>
+                        @if (context.User.Identity?.IsAuthenticated is true)
+                        {
+                            <h1 class="text-xl font-bold text-zinc-50">Access Denied</h1>
+                            <p class="mt-2 text-sm text-zinc-400">
+                                Your signed-in account does not have permission to open this studio section.
+                            </p>
+                            <div class="mt-6 flex flex-wrap gap-3">
+                                <a href="/" class="inline-flex items-center justify-center rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-blue-500">
+                                    Return to Live TV
+                                </a>
+                            </div>
+                        }
+                        else
+                        {
+                            <h1 class="text-xl font-bold text-zinc-50">Broadcaster Sign-In Required</h1>
+                            <p class="mt-2 text-sm text-zinc-400">
+                                Sign in to your SchedulerTzy account to manage channels, import YouTube playlists, and schedule programs.
+                            </p>
+                            <div class="mt-6 flex flex-wrap gap-3">
+                                <a href="/account/login" class="inline-flex items-center justify-center rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-blue-500">
+                                    Sign in
+                                </a>
+                                <a href="/account/register" class="inline-flex items-center justify-center rounded-lg border border-zinc-700 bg-zinc-800 px-4 py-2 text-sm font-semibold text-zinc-100 transition hover:bg-zinc-700">
+                                    Create account
+                                </a>
+                                <a href="/" class="inline-flex items-center justify-center rounded-lg px-4 py-2 text-sm font-medium text-zinc-400 transition hover:text-zinc-100">
+                                    Back to Live TV
+                                </a>
+                            </div>
+                        }
+                    </div>
+                </div>
+            </NotAuthorized>
+            <Authorizing>
+                <div class="mx-auto max-w-lg px-4 py-16 text-center text-sm text-zinc-400">
+                    Verifying broadcast credentials...
+                </div>
+            </Authorizing>
+        </AuthorizeRouteView>
         <FocusOnNavigate RouteData="routeData" Selector="h1" />
     </Found>
+    <NotFound>
+        <PageTitle>Signal Lost · SchedulerTzy</PageTitle>
+        <LayoutView Layout="typeof(MainLayout)">
+            <div class="mx-auto max-w-lg px-4 py-16 text-center">
+                <div class="overflow-hidden rounded-2xl border border-zinc-800 bg-zinc-900 shadow-2xl">
+                    <div class="smpte-bars h-3 w-full"></div>
+                    <div class="p-8">
+                        <p class="font-mono text-xs tracking-widest text-zinc-500 uppercase">Channel 404 · No Carrier</p>
+                        <h1 class="mt-2 text-2xl font-bold text-zinc-50">Broadcast Signal Not Found</h1>
+                        <p class="mt-2 text-sm text-zinc-400">
+                            The requested channel or frequency does not exist on this network.
+                        </p>
+                        <div class="mt-6 flex justify-center gap-3">
+                            <a href="/" class="inline-flex items-center justify-center rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-blue-500">
+                                Tune to Live TV
+                            </a>
+                            <a href="/guide" class="inline-flex items-center justify-center rounded-lg border border-zinc-700 bg-zinc-800 px-4 py-2 text-sm font-semibold text-zinc-100 transition hover:bg-zinc-700">
+                                Open TV Guide
+                            </a>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </LayoutView>
+    </NotFound>
 </Router>
