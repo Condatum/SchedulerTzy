@@ -1,5 +1,6 @@
 using System.Globalization;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 using Npgsql;
 using SchedulerTzy.Web.Data;
 using SchedulerTzy.Web.Data.Entities;
@@ -90,39 +91,40 @@ public sealed class ChannelStudioService(
         ArgumentNullException.ThrowIfNull(form);
 
         var (name, slug, category, timeZoneId) = ValidateAndNormalizeChannelForm(form);
+        var description = (form.Description ?? string.Empty).Trim();
 
-        await using var db = await dbFactory.CreateDbContextAsync(ct);
-        await using var tx = await db.Database.BeginTransactionAsync(ct);
-
-        await EnsureChannelUniquenessAsync(db, form.ChannelNumber, slug, excludeChannelId: null, ct);
-
-        var channel = new Channel
+        return await ExecuteInTransactionAsync(async (db, tx, token) =>
         {
-            Id = Guid.NewGuid(),
-            ChannelNumber = form.ChannelNumber,
-            Name = name,
-            Slug = slug,
-            Description = (form.Description ?? string.Empty).Trim(),
-            Category = category,
-            TimeZoneId = timeZoneId,
-            IsPublic = form.IsPublic,
-            OwnerId = ownerId,
-            CreatedAtUtc = DateTimeOffset.UtcNow
-        };
+            await EnsureChannelUniquenessAsync(db, form.ChannelNumber, slug, excludeChannelId: null, token);
 
-        db.Channels.Add(channel);
-        try
-        {
-            await db.SaveChangesAsync(ct);
-            await tx.CommitAsync(ct);
-        }
-        catch (DbUpdateException ex) when (IsUniqueConstraintViolation(ex))
-        {
-            throw new InvalidOperationException(
-                $"Channel number {form.ChannelNumber} or slug '{slug}' is already in use.", ex);
-        }
+            var channel = new Channel
+            {
+                Id = Guid.NewGuid(),
+                ChannelNumber = form.ChannelNumber,
+                Name = name,
+                Slug = slug,
+                Description = description,
+                Category = category,
+                TimeZoneId = timeZoneId,
+                IsPublic = form.IsPublic,
+                OwnerId = ownerId,
+                CreatedAtUtc = DateTimeOffset.UtcNow
+            };
 
-        return channel;
+            db.Channels.Add(channel);
+            try
+            {
+                await db.SaveChangesAsync(token);
+                await tx.CommitAsync(token);
+            }
+            catch (DbUpdateException ex) when (IsUniqueConstraintViolation(ex))
+            {
+                throw new InvalidOperationException(
+                    $"Channel number {form.ChannelNumber} or slug '{slug}' is already in use.", ex);
+            }
+
+            return channel;
+        }, ct);
     }
 
     public async Task<Channel> UpdateChannelAsync(Guid channelId, string ownerId, ChannelFormModel form, CancellationToken ct = default)
@@ -131,33 +133,34 @@ public sealed class ChannelStudioService(
         ArgumentNullException.ThrowIfNull(form);
 
         var (name, slug, category, timeZoneId) = ValidateAndNormalizeChannelForm(form);
+        var description = (form.Description ?? string.Empty).Trim();
 
-        await using var db = await dbFactory.CreateDbContextAsync(ct);
-        await using var tx = await db.Database.BeginTransactionAsync(ct);
-
-        var channel = await GetOwnedChannelAsync(db, channelId, ownerId, includeSlots: false, ct);
-        await EnsureChannelUniquenessAsync(db, form.ChannelNumber, slug, excludeChannelId: channelId, ct);
-
-        channel.ChannelNumber = form.ChannelNumber;
-        channel.Name = name;
-        channel.Slug = slug;
-        channel.Description = (form.Description ?? string.Empty).Trim();
-        channel.Category = category;
-        channel.TimeZoneId = timeZoneId;
-        channel.IsPublic = form.IsPublic;
-
-        try
+        return await ExecuteInTransactionAsync(async (db, tx, token) =>
         {
-            await db.SaveChangesAsync(ct);
-            await tx.CommitAsync(ct);
-        }
-        catch (DbUpdateException ex) when (IsUniqueConstraintViolation(ex))
-        {
-            throw new InvalidOperationException(
-                $"Channel number {form.ChannelNumber} or slug '{slug}' is already in use.", ex);
-        }
+            var channel = await GetOwnedChannelAsync(db, channelId, ownerId, includeSlots: false, token);
+            await EnsureChannelUniquenessAsync(db, form.ChannelNumber, slug, excludeChannelId: channelId, token);
 
-        return channel;
+            channel.ChannelNumber = form.ChannelNumber;
+            channel.Name = name;
+            channel.Slug = slug;
+            channel.Description = description;
+            channel.Category = category;
+            channel.TimeZoneId = timeZoneId;
+            channel.IsPublic = form.IsPublic;
+
+            try
+            {
+                await db.SaveChangesAsync(token);
+                await tx.CommitAsync(token);
+            }
+            catch (DbUpdateException ex) when (IsUniqueConstraintViolation(ex))
+            {
+                throw new InvalidOperationException(
+                    $"Channel number {form.ChannelNumber} or slug '{slug}' is already in use.", ex);
+            }
+
+            return channel;
+        }, ct);
     }
 
     public async Task<IReadOnlyList<VideoItem>> UpsertImportedVideosAsync(
@@ -318,80 +321,81 @@ public sealed class ChannelStudioService(
             return (false, "Start time must be between 00:00:00 and 23:59:59.", 0);
         }
 
-        await using var db = await dbFactory.CreateDbContextAsync(ct);
-        await using var tx = await db.Database.BeginTransactionAsync(ct);
-
-        var channel = await GetOwnedChannelAsync(db, channelId, ownerId, includeSlots: true, ct);
-
         var distinctIds = videoItemIds.Distinct().ToList();
-        var loadedVideos = await db.VideoItems
-            .Where(v => distinctIds.Contains(v.Id))
-            .ToDictionaryAsync(v => v.Id, ct);
 
-        var orderedVideos = new List<VideoItem>(videoItemIds.Count);
-        foreach (var videoId in videoItemIds)
+        return await ExecuteInTransactionAsync(async (db, tx, token) =>
         {
-            if (!loadedVideos.TryGetValue(videoId, out var video))
+            var channel = await GetOwnedChannelAsync(db, channelId, ownerId, includeSlots: true, token);
+
+            var loadedVideos = await db.VideoItems
+                .Where(v => distinctIds.Contains(v.Id))
+                .ToDictionaryAsync(v => v.Id, token);
+
+            var orderedVideos = new List<VideoItem>(videoItemIds.Count);
+            foreach (var videoId in videoItemIds)
             {
-                return (false, $"Video item '{videoId}' was not found.", 0);
+                if (!loadedVideos.TryGetValue(videoId, out var video))
+                {
+                    return (false, $"Video item '{videoId}' was not found.", 0);
+                }
+
+                if (video.DurationSeconds <= 0)
+                {
+                    return (false, $"Video '{video.Title}' has an invalid duration.", 0);
+                }
+
+                orderedVideos.Add(video);
             }
 
-            if (video.DurationSeconds <= 0)
+            var existingSlots = channel.Slots.ToList();
+            var nextSortOrder = GetNextSortOrder(existingSlots);
+
+            List<ScheduleSlot> candidateSlots;
+            if (loopToFillDay)
             {
-                return (false, $"Video '{video.Title}' has an invalid duration.", 0);
+                candidateSlots = BuildFullDayLoopedSlots(
+                    channelId,
+                    orderedVideos,
+                    startSecondOfDay,
+                    daysMask,
+                    nextSortOrder);
+            }
+            else
+            {
+                candidateSlots = scheduleEngine.BuildSequentialSlots(
+                    channelId,
+                    orderedVideos,
+                    startSecondOfDay,
+                    daysMask,
+                    nextSortOrder).ToList();
             }
 
-            orderedVideos.Add(video);
-        }
-
-        var existingSlots = channel.Slots.ToList();
-        var nextSortOrder = GetNextSortOrder(existingSlots);
-
-        List<ScheduleSlot> candidateSlots;
-        if (loopToFillDay)
-        {
-            candidateSlots = BuildFullDayLoopedSlots(
-                channelId,
-                orderedVideos,
-                startSecondOfDay,
-                daysMask,
-                nextSortOrder);
-        }
-        else
-        {
-            candidateSlots = scheduleEngine.BuildSequentialSlots(
-                channelId,
-                orderedVideos,
-                startSecondOfDay,
-                daysMask,
-                nextSortOrder).ToList();
-        }
-
-        if (candidateSlots.Count == 0)
-        {
-            return (false, "None of the selected videos fit within the broadcast day from that start time.", 0);
-        }
-
-        var conflictError = ApplyOverlapPolicy(db, existingSlots, candidateSlots, replaceOverlaps);
-        if (conflictError is not null)
-        {
-            return (false, conflictError, 0);
-        }
-
-        foreach (var slot in candidateSlots)
-        {
-            if (slot.Id == Guid.Empty)
+            if (candidateSlots.Count == 0)
             {
-                slot.Id = Guid.NewGuid();
+                return (false, "None of the selected videos fit within the broadcast day from that start time.", 0);
             }
 
-            slot.ChannelId = channelId;
-        }
+            var conflictError = ApplyOverlapPolicy(db, existingSlots, candidateSlots, replaceOverlaps);
+            if (conflictError is not null)
+            {
+                return (false, conflictError, 0);
+            }
 
-        await db.ScheduleSlots.AddRangeAsync(candidateSlots, ct);
-        await db.SaveChangesAsync(ct);
-        await tx.CommitAsync(ct);
-        return (true, null, candidateSlots.Count);
+            foreach (var slot in candidateSlots)
+            {
+                if (slot.Id == Guid.Empty)
+                {
+                    slot.Id = Guid.NewGuid();
+                }
+
+                slot.ChannelId = channelId;
+            }
+
+            await db.ScheduleSlots.AddRangeAsync(candidateSlots, token);
+            await db.SaveChangesAsync(token);
+            await tx.CommitAsync(token);
+            return (true, (string?)null, candidateSlots.Count);
+        }, ct);
     }
 
     public async Task<(bool Success, string? Error)> AddSingleSlotAsync(
@@ -419,51 +423,51 @@ public sealed class ChannelStudioService(
             return (false, "Duration must be greater than 0 seconds.");
         }
 
-        await using var db = await dbFactory.CreateDbContextAsync(ct);
-        await using var tx = await db.Database.BeginTransactionAsync(ct);
-
-        var channel = await GetOwnedChannelAsync(db, channelId, ownerId, includeSlots: true, ct);
-
-        var video = await db.VideoItems.FirstOrDefaultAsync(v => v.Id == form.VideoItemId, ct);
-        if (video is null)
+        return await ExecuteInTransactionAsync(async (db, tx, token) =>
         {
-            return (false, "Selected video was not found.");
-        }
+            var channel = await GetOwnedChannelAsync(db, channelId, ownerId, includeSlots: true, token);
 
-        var effectiveDuration = form.DurationSeconds > 0 ? form.DurationSeconds : video.DurationSeconds;
-        if (effectiveDuration <= 0)
-        {
-            return (false, "Duration must be greater than 0 seconds.");
-        }
+            var video = await db.VideoItems.FirstOrDefaultAsync(v => v.Id == form.VideoItemId, token);
+            if (video is null)
+            {
+                return (false, "Selected video was not found.");
+            }
 
-        if (effectiveDuration > SecondsPerDay)
-        {
-            return (false, "Duration cannot exceed 24 hours (86,400 seconds).");
-        }
+            var effectiveDuration = form.DurationSeconds > 0 ? form.DurationSeconds : video.DurationSeconds;
+            if (effectiveDuration <= 0)
+            {
+                return (false, "Duration must be greater than 0 seconds.");
+            }
 
-        var existingSlots = channel.Slots.ToList();
-        var candidate = new ScheduleSlot
-        {
-            Id = Guid.NewGuid(),
-            ChannelId = channelId,
-            VideoItemId = video.Id,
-            DaysOfWeekMask = form.DaysOfWeekMask,
-            StartSecondOfDay = startSecondOfDay,
-            DurationSeconds = effectiveDuration,
-            CustomTitle = string.IsNullOrWhiteSpace(form.CustomTitle) ? null : form.CustomTitle.Trim(),
-            SortOrder = GetNextSortOrder(existingSlots)
-        };
+            if (effectiveDuration > SecondsPerDay)
+            {
+                return (false, "Duration cannot exceed 24 hours (86,400 seconds).");
+            }
 
-        var conflictError = ApplyOverlapPolicy(db, existingSlots, [candidate], replaceOverlaps);
-        if (conflictError is not null)
-        {
-            return (false, conflictError);
-        }
+            var existingSlots = channel.Slots.ToList();
+            var candidate = new ScheduleSlot
+            {
+                Id = Guid.NewGuid(),
+                ChannelId = channelId,
+                VideoItemId = video.Id,
+                DaysOfWeekMask = form.DaysOfWeekMask,
+                StartSecondOfDay = startSecondOfDay,
+                DurationSeconds = effectiveDuration,
+                CustomTitle = string.IsNullOrWhiteSpace(form.CustomTitle) ? null : form.CustomTitle.Trim(),
+                SortOrder = GetNextSortOrder(existingSlots)
+            };
 
-        db.ScheduleSlots.Add(candidate);
-        await db.SaveChangesAsync(ct);
-        await tx.CommitAsync(ct);
-        return (true, null);
+            var conflictError = ApplyOverlapPolicy(db, existingSlots, [candidate], replaceOverlaps);
+            if (conflictError is not null)
+            {
+                return (false, conflictError);
+            }
+
+            db.ScheduleSlots.Add(candidate);
+            await db.SaveChangesAsync(token);
+            await tx.CommitAsync(token);
+            return (true, (string?)null);
+        }, ct);
     }
 
     public async Task DeleteSlotAsync(Guid channelId, Guid slotId, string ownerId, CancellationToken ct = default)
@@ -567,6 +571,20 @@ public sealed class ChannelStudioService(
         }
 
         return slots;
+    }
+
+    private async Task<TResult> ExecuteInTransactionAsync<TResult>(
+        Func<ApplicationDbContext, IDbContextTransaction, CancellationToken, Task<TResult>> operation,
+        CancellationToken ct)
+    {
+        await using var db = await dbFactory.CreateDbContextAsync(ct);
+        var strategy = db.Database.CreateExecutionStrategy();
+        return await strategy.ExecuteAsync(async () =>
+        {
+            db.ChangeTracker.Clear();
+            await using var tx = await db.Database.BeginTransactionAsync(ct);
+            return await operation(db, tx, ct);
+        });
     }
 
     private static async Task<Channel> GetOwnedChannelAsync(
