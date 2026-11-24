@@ -18,11 +18,18 @@ public enum YouTubeInputKind
 /// <summary>
 /// Parsed classification and canonical identifier extracted from a YouTube URL or ID.
 /// </summary>
-public readonly record struct YouTubeParseResult(YouTubeInputKind Kind, string Id)
+public readonly record struct YouTubeParseResult(
+    YouTubeInputKind Kind,
+    string Id,
+    string? FallbackVideoId = null,
+    string? ErrorHint = null)
 {
     public bool IsValid => Kind != YouTubeInputKind.Invalid && !string.IsNullOrEmpty(Id);
 
     public static YouTubeParseResult Invalid => new(YouTubeInputKind.Invalid, string.Empty);
+
+    public static YouTubeParseResult InvalidWithHint(string errorHint) =>
+        new(YouTubeInputKind.Invalid, string.Empty, ErrorHint: errorHint);
 }
 
 /// <summary>
@@ -30,12 +37,16 @@ public readonly record struct YouTubeParseResult(YouTubeInputKind Kind, string I
 /// </summary>
 public static partial class YouTubeUrlParser
 {
-    private static readonly string[] SupportedPlaylistPrefixes = ["PL", "UU", "OL", "FL"];
+    private const string PrivateListErrorHint =
+        "YouTube 'Watch Later' (WL) and 'Liked Videos' (LL) lists are private. Open or create a Public/Unlisted playlist and paste its URL.";
+
+    [GeneratedRegex("https?://\\S+", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
+    private static partial Regex EmbeddedHttpUrlRegex();
 
     [GeneratedRegex("^[A-Za-z0-9_-]{11}$", RegexOptions.CultureInvariant)]
     private static partial Regex VideoIdRegex();
 
-    [GeneratedRegex("^PL[A-Za-z0-9_-]{11,}$", RegexOptions.CultureInvariant)]
+    [GeneratedRegex("^(?:PL|OL|UU|FL|RDCL)[A-Za-z0-9_-]+$", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
     private static partial Regex RawPlaylistIdRegex();
 
     [GeneratedRegex("^[A-Za-z0-9_-]+$", RegexOptions.CultureInvariant)]
@@ -52,6 +63,16 @@ public static partial class YouTubeUrlParser
         }
 
         var trimmed = urlOrId.Trim();
+
+        // Extract the first URL token when users paste surrounding text or share messages.
+        if (trimmed.Any(char.IsWhiteSpace))
+        {
+            var match = EmbeddedHttpUrlRegex().Match(trimmed);
+            if (match.Success)
+            {
+                trimmed = match.Value.TrimEnd('.', ',', ';', '!', '?', ')', ']', '>', '"', '\'');
+            }
+        }
 
         if (TryParseRawId(trimmed, out var rawResult))
         {
@@ -76,17 +97,27 @@ public static partial class YouTubeUrlParser
 
         if (!string.IsNullOrEmpty(listParam))
         {
-            // YouTube Mix playlists (RD...) are dynamic radio mixes and cannot be imported as static playlists.
-            if (listParam.StartsWith("RD", StringComparison.OrdinalIgnoreCase))
+            if (IsPrivatePersonalList(listParam))
             {
                 return hasValidVideo
                     ? new YouTubeParseResult(YouTubeInputKind.Video, canonicalVideoId)
-                    : YouTubeParseResult.Invalid;
+                    : YouTubeParseResult.InvalidWithHint(PrivateListErrorHint);
+            }
+
+            // Pure dynamic radio mixes (RD... that do not start with RDCL) fall back to the active video when present.
+            if (listParam.StartsWith("RD", StringComparison.OrdinalIgnoreCase)
+                && !listParam.StartsWith("RDCL", StringComparison.OrdinalIgnoreCase)
+                && hasValidVideo)
+            {
+                return new YouTubeParseResult(YouTubeInputKind.Video, canonicalVideoId);
             }
 
             if (TryValidatePlaylistId(listParam, out var canonicalPlaylistId))
             {
-                return new YouTubeParseResult(YouTubeInputKind.Playlist, canonicalPlaylistId);
+                return new YouTubeParseResult(
+                    YouTubeInputKind.Playlist,
+                    canonicalPlaylistId,
+                    FallbackVideoId: hasValidVideo ? canonicalVideoId : null);
             }
 
             return hasValidVideo
@@ -101,7 +132,15 @@ public static partial class YouTubeUrlParser
 
     private static bool TryParseRawId(string input, out YouTubeParseResult result)
     {
-        if (RawPlaylistIdRegex().IsMatch(input) && PlaylistId.TryParse(input) is { } playlistId)
+        if (IsPrivatePersonalList(input))
+        {
+            result = YouTubeParseResult.InvalidWithHint(PrivateListErrorHint);
+            return true;
+        }
+
+        if (input.Length >= 13
+            && RawPlaylistIdRegex().IsMatch(input)
+            && PlaylistId.TryParse(input) is { } playlistId)
         {
             result = new YouTubeParseResult(YouTubeInputKind.Playlist, playlistId.Value);
             return true;
@@ -116,6 +155,10 @@ public static partial class YouTubeUrlParser
         result = YouTubeParseResult.Invalid;
         return false;
     }
+
+    private static bool IsPrivatePersonalList(string candidate) =>
+        candidate.Equals("WL", StringComparison.OrdinalIgnoreCase)
+        || candidate.Equals("LL", StringComparison.OrdinalIgnoreCase);
 
     private static bool TryCreateYouTubeUri(string input, out Uri uri)
     {
@@ -216,9 +259,8 @@ public static partial class YouTubeUrlParser
     private static bool TryValidatePlaylistId(string? candidate, out string canonicalId)
     {
         if (!string.IsNullOrWhiteSpace(candidate)
-            && candidate.Length >= 4
+            && candidate.Length >= 10
             && PlaylistIdCharsRegex().IsMatch(candidate)
-            && SupportedPlaylistPrefixes.Any(prefix => candidate.StartsWith(prefix, StringComparison.Ordinal))
             && PlaylistId.TryParse(candidate) is { } parsed)
         {
             canonicalId = parsed.Value;
