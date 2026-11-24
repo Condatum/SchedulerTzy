@@ -167,6 +167,9 @@
     public EventCallback<int> OnVolumeChanged { get; set; }
 
     [Parameter]
+    public EventCallback OnAutoplayMuted { get; set; }
+
+    [Parameter]
     public EventCallback OnProgramEnded { get; set; }
 
     [Parameter]
@@ -251,7 +254,7 @@
                 _activeSlotId = nowPlaying.SlotId;
                 _activeVideoId = nowPlaying.YouTubeVideoId;
                 _lastSyncedMuted = IsMuted;
-                _lastSyncedVolume = -1;
+                _lastSyncedVolume = Volume;
 
                 await _jsModule.InvokeVoidAsync(
                     "initPlayer",
@@ -259,7 +262,8 @@
                     _dotNetRef,
                     nowPlaying.YouTubeVideoId,
                     nowPlaying.SeekOffsetSeconds,
-                    IsMuted);
+                    IsMuted,
+                    Volume);
                 return;
             }
 
@@ -362,6 +366,49 @@
             _playerErrorCode = code;
             _reinitRequired = true;
             StateHasChanged();
+        });
+    }
+
+    [JSInvokable]
+    public async Task OnFullscreenChanged(bool isFullscreen)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        await InvokeAsync(() =>
+        {
+            if (_disposed || _isFullscreen == isFullscreen)
+            {
+                return;
+            }
+
+            _isFullscreen = isFullscreen;
+            StateHasChanged();
+        });
+    }
+
+    [JSInvokable]
+    public async Task OnAutoplayMutedFallback()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        await InvokeAsync(async () =>
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            _lastSyncedMuted = true;
+            if (OnAutoplayMuted.HasDelegate)
+            {
+                await OnAutoplayMuted.InvokeAsync();
+            }
         });
     }
 

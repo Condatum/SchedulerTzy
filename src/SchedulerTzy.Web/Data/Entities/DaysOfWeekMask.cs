@@ -21,6 +21,8 @@ public enum DaysOfWeekMask
 
 public static class DaysOfWeekMaskExtensions
 {
+    private const int AllDaysBits = (int)DaysOfWeekMask.EveryDay;
+
     public static DaysOfWeekMask ToMask(this DayOfWeek day) => day switch
     {
         DayOfWeek.Sunday => DaysOfWeekMask.Sunday,
@@ -35,6 +37,27 @@ public static class DaysOfWeekMaskExtensions
 
     public static bool Matches(this DaysOfWeekMask mask, DayOfWeek day) =>
         (mask & day.ToMask()) != DaysOfWeekMask.None;
+
+    /// <summary>
+    /// Rotates the 7-day broadcast bitmask forward (or backward) by <paramref name="dayOffset"/> days.
+    /// </summary>
+    public static DaysOfWeekMask ShiftDays(this DaysOfWeekMask mask, int dayOffset)
+    {
+        var raw = (int)mask & AllDaysBits;
+        if (raw == 0 || raw == AllDaysBits)
+        {
+            return (DaysOfWeekMask)raw;
+        }
+
+        var shift = ((dayOffset % 7) + 7) % 7;
+        if (shift == 0)
+        {
+            return (DaysOfWeekMask)raw;
+        }
+
+        var rotated = ((raw << shift) | (raw >> (7 - shift))) & AllDaysBits;
+        return (DaysOfWeekMask)rotated;
+    }
 
     public static string ToShortLabel(this DaysOfWeekMask mask)
     {

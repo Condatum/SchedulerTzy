@@ -84,12 +84,13 @@ public sealed class BroadcastScheduleEngine : IBroadcastScheduleEngine
                 break;
             }
 
+            var dayOffset = cursor / SecondsPerDay;
             result.Add(new ScheduleSlot
             {
                 Id = Guid.NewGuid(),
                 ChannelId = channelId,
                 VideoItemId = video.Id,
-                DaysOfWeekMask = daysMask,
+                DaysOfWeekMask = daysMask.ShiftDays(dayOffset),
                 StartSecondOfDay = cursor % SecondsPerDay,
                 DurationSeconds = video.DurationSeconds,
                 SortOrder = sortOrder++

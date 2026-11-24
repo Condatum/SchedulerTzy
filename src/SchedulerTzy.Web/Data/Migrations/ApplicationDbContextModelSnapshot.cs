@@ -22,6 +22,25 @@ namespace SchedulerTzy.Web.Data.Migrations
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
 
+            modelBuilder.Entity("Microsoft.AspNetCore.DataProtection.EntityFrameworkCore.DataProtectionKey", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("FriendlyName")
+                        .HasColumnType("text");
+
+                    b.Property<string>("Xml")
+                        .HasColumnType("text");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("DataProtectionKeys");
+                });
+
             modelBuilder.Entity("Microsoft.AspNetCore.Identity.IdentityRole", b =>
                 {
                     b.Property<string>("Id")
@@ -330,6 +349,9 @@ namespace SchedulerTzy.Web.Data.Migrations
                     b.Property<int>("DurationSeconds")
                         .HasColumnType("integer");
 
+                    b.Property<string>("OwnerId")
+                        .HasColumnType("text");
+
                     b.Property<string>("SourcePlaylistId")
                         .HasColumnType("text");
 
@@ -350,7 +372,8 @@ namespace SchedulerTzy.Web.Data.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("YouTubeVideoId");
+                    b.HasIndex("OwnerId", "YouTubeVideoId")
+                        .IsUnique();
 
                     b.ToTable("VideoItems");
                 });
@@ -433,6 +456,16 @@ namespace SchedulerTzy.Web.Data.Migrations
                     b.Navigation("Channel");
 
                     b.Navigation("VideoItem");
+                });
+
+            modelBuilder.Entity("SchedulerTzy.Web.Data.Entities.VideoItem", b =>
+                {
+                    b.HasOne("SchedulerTzy.Web.Data.Entities.ApplicationUser", "Owner")
+                        .WithMany()
+                        .HasForeignKey("OwnerId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
+                    b.Navigation("Owner");
                 });
 
             modelBuilder.Entity("SchedulerTzy.Web.Data.Entities.ApplicationUser", b =>

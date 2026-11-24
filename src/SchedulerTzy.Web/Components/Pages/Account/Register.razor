@@ -6,7 +6,7 @@
 
 <PageTitle>Create account — SchedulerTzy</PageTitle>
 
-<main class="mx-auto flex min-h-[calc(100vh-4rem)] max-w-md flex-col justify-center px-4 py-10 sm:px-6">
+<section class="mx-auto flex min-h-[calc(100vh-4rem)] max-w-md flex-col justify-center px-4 py-10 sm:px-6">
     <div class="rounded-2xl border border-zinc-800 bg-zinc-900/90 p-6 shadow-2xl sm:p-8">
         <header class="mb-6 space-y-1.5">
             <p class="text-xs font-semibold tracking-widest text-emerald-400 uppercase">SchedulerTzy Studio</p>
@@ -14,10 +14,10 @@
             <p class="text-sm text-zinc-400">Launch your own 24/7 programmed TV network in minutes.</p>
         </header>
 
-        @if (!string.IsNullOrWhiteSpace(Error))
+        @if (ErrorMessage is not null)
         {
             <div role="alert" class="mb-5 rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-sm text-rose-200">
-                @Error
+                @ErrorMessage
             </div>
         }
 
@@ -99,9 +99,19 @@
             </a>
         </p>
     </div>
-</main>
+</section>
 
 @code {
     [SupplyParameterFromQuery(Name = "error")]
     public string? Error { get; set; }
+
+    private string? ErrorMessage => Error?.ToLowerInvariant() switch
+    {
+        "missing" => "Display name, email, and password are required.",
+        "invalid_length" => "Please check field lengths: passwords must be 8–128 characters.",
+        "weak_password" => "Password must be at least 8 characters and include at least one digit.",
+        "registration_failed" => "Unable to create an account with those details. Verify your email or sign in instead.",
+        "rate_limited" => "Too many registration attempts. Please wait a moment and try again.",
+        _ => null
+    };
 }

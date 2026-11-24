@@ -55,10 +55,13 @@ public sealed class TvGuideReadRepository(NpgsqlDataSource dataSource) : ITvGuid
             return Array.Empty<EpgChannelRow>();
         }
 
+        // Include yesterday and tomorrow so cross-midnight spillover and timezone-shifted channels project cleanly.
+        var expandedMask = dayFilter | dayFilter.ShiftDays(-1) | dayFilter.ShiftDays(1);
+
         var slotRows = await conn.QueryAsync<SlotQueryRow>(
             new CommandDefinition(
                 PublicSlotsByDayMaskSql,
-                new { DayMask = (int)dayFilter },
+                new { DayMask = (int)expandedMask },
                 cancellationToken: ct));
 
         var slotsByChannel = new Dictionary<Guid, List<EpgSlotDto>>(channels.Count);

@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.DataProtection.EntityFrameworkCore;
 using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
 using SchedulerTzy.Web.Data.Entities;
@@ -5,9 +6,9 @@ using SchedulerTzy.Web.Data.Entities;
 namespace SchedulerTzy.Web.Data;
 
 /// <summary>
-/// Entity Framework Core database context for SchedulerTzy channels, video library, schedules, and Identity users.
+/// Entity Framework Core database context for SchedulerTzy channels, video library, schedules, Data Protection keys, and Identity users.
 /// </summary>
-public class ApplicationDbContext : IdentityDbContext<ApplicationUser>
+public class ApplicationDbContext : IdentityDbContext<ApplicationUser>, IDataProtectionKeyContext
 {
     public ApplicationDbContext(DbContextOptions<ApplicationDbContext> options)
         : base(options)
@@ -19,6 +20,8 @@ public class ApplicationDbContext : IdentityDbContext<ApplicationUser>
     public DbSet<VideoItem> VideoItems => Set<VideoItem>();
 
     public DbSet<ScheduleSlot> ScheduleSlots => Set<ScheduleSlot>();
+
+    public DbSet<DataProtectionKey> DataProtectionKeys => Set<DataProtectionKey>();
 
     protected override void OnModelCreating(ModelBuilder builder)
     {
@@ -43,11 +46,16 @@ public class ApplicationDbContext : IdentityDbContext<ApplicationUser>
 
         builder.Entity<VideoItem>(entity =>
         {
-            entity.HasIndex(v => v.YouTubeVideoId);
+            entity.HasIndex(v => new { v.OwnerId, v.YouTubeVideoId }).IsUnique();
             entity.Property(v => v.YouTubeVideoId).HasMaxLength(32).IsRequired();
             entity.Property(v => v.Title).HasMaxLength(250).IsRequired();
             entity.Property(v => v.Author).HasMaxLength(150).IsRequired();
             entity.Property(v => v.ThumbnailUrl).HasMaxLength(500).IsRequired();
+
+            entity.HasOne(v => v.Owner)
+                .WithMany()
+                .HasForeignKey(v => v.OwnerId)
+                .OnDelete(DeleteBehavior.SetNull);
         });
 
         builder.Entity<ScheduleSlot>(entity =>

@@ -61,6 +61,35 @@ public static class DatabaseInitializer
 
     private static async Task InitializeWithContextAsync(ApplicationDbContext db, CancellationToken ct)
     {
+        if (db.Database.IsNpgsql())
+        {
+            // Serialize migrations & first-boot seed across concurrent container replicas.
+            await db.Database.OpenConnectionAsync(ct);
+            try
+            {
+                await db.Database.ExecuteSqlRawAsync("SELECT pg_advisory_lock(72491021);", ct);
+                try
+                {
+                    await MigrateAndSeedAsync(db, ct);
+                }
+                finally
+                {
+                    await db.Database.ExecuteSqlRawAsync("SELECT pg_advisory_unlock(72491021);", CancellationToken.None);
+                }
+            }
+            finally
+            {
+                await db.Database.CloseConnectionAsync();
+            }
+        }
+        else
+        {
+            await MigrateAndSeedAsync(db, ct);
+        }
+    }
+
+    private static async Task MigrateAndSeedAsync(ApplicationDbContext db, CancellationToken ct)
+    {
         await db.Database.MigrateAsync(ct);
 
         if (await db.Channels.AnyAsync(ct))
@@ -68,7 +97,9 @@ public static class DatabaseInitializer
             return;
         }
 
-        var existingVideos = await db.VideoItems.ToListAsync(ct);
+        var existingVideos = await db.VideoItems
+            .Where(v => v.OwnerId == null)
+            .ToListAsync(ct);
         var videosByYtId = new Dictionary<string, VideoItem>(StringComparer.Ordinal);
         foreach (var existing in existingVideos)
         {
@@ -164,10 +195,12 @@ public static class DatabaseInitializer
         var sortOrder = startingSortOrder;
         var index = 0;
 
-        while (true)
+        while (cursor < windowEndSeconds)
         {
             var video = playlist[index % playlist.Count];
-            if (cursor + video.DurationSeconds > windowEndSeconds)
+            var remaining = windowEndSeconds - cursor;
+            var duration = Math.Min(video.DurationSeconds, remaining);
+            if (duration <= 0)
             {
                 break;
             }
@@ -179,11 +212,11 @@ public static class DatabaseInitializer
                 VideoItemId = video.Id,
                 DaysOfWeekMask = DaysOfWeekMask.EveryDay,
                 StartSecondOfDay = cursor,
-                DurationSeconds = video.DurationSeconds,
+                DurationSeconds = duration,
                 SortOrder = sortOrder++
             });
 
-            cursor += video.DurationSeconds;
+            cursor += duration;
             index++;
         }
 
