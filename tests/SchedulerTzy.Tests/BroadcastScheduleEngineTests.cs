@@ -351,6 +351,27 @@ public class BroadcastScheduleEngineTests
     }
 
     [Fact]
+    public void BuildSequentialSlots_PostMidnightSpillover_RotatesDaysOfWeekMask()
+    {
+        var channelId = Guid.NewGuid();
+        var v1 = CreateVideo("v1", "Late Monday", 3_600);
+        var v2 = CreateVideo("v2", "Early Tuesday", 1_800);
+
+        // Monday 23:30 (84600): v1 spans Mon 23:30..Tue 00:30, v2 starts Tue 00:30 (1800).
+        var mondaySpill = _engine.BuildSequentialSlots(channelId, [v1, v2], 84_600, DaysOfWeekMask.Monday);
+        Assert.Equal(2, mondaySpill.Count);
+        Assert.Equal(DaysOfWeekMask.Monday, mondaySpill[0].DaysOfWeekMask);
+        Assert.Equal(84_600, mondaySpill[0].StartSecondOfDay);
+        Assert.Equal(DaysOfWeekMask.Tuesday, mondaySpill[1].DaysOfWeekMask);
+        Assert.Equal(1_800, mondaySpill[1].StartSecondOfDay);
+
+        // Sunday 23:30 wraps post-midnight slots to Monday.
+        var sundaySpill = _engine.BuildSequentialSlots(channelId, [v1, v2], 84_600, DaysOfWeekMask.Sunday);
+        Assert.Equal(DaysOfWeekMask.Sunday, sundaySpill[0].DaysOfWeekMask);
+        Assert.Equal(DaysOfWeekMask.Monday, sundaySpill[1].DaysOfWeekMask);
+    }
+
+    [Fact]
     public void FindOverlaps_TouchingBoundaryAndDisjointDays_ReturnNoConflicts()
     {
         var channelId = Guid.NewGuid();
