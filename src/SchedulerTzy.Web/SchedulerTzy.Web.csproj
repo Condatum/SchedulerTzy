@@ -1,0 +1,46 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LumexUIDir>$(MSBuildProjectDirectory)/bin/lumexui</LumexUIDir>
+    <TailwindCliCacheDir Condition="'$(DOTNET_RUNNING_IN_CONTAINER)' != 'true'">$(HOME)/.cache/schedulertzy</TailwindCliCacheDir>
+    <TailwindCliCacheDir Condition="'$(DOTNET_RUNNING_IN_CONTAINER)' == 'true'">$(MSBuildProjectDirectory)/.tools</TailwindCliCacheDir>
+    <TailwindCliPath>$(TailwindCliCacheDir)/tailwindcss-v4.3.5</TailwindCliPath>
+    <TailwindCssArgs Condition="'$(Configuration)' == 'Release'">--minify</TailwindCssArgs>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../SchedulerTzy.ServiceDefaults/SchedulerTzy.ServiceDefaults.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Aspire.Npgsql.EntityFrameworkCore.PostgreSQL" Version="13.6.5" />
+    <PackageReference Include="Aspire.StackExchange.Redis.DistributedCaching" Version="13.6.5" />
+    <PackageReference Include="Dapper" Version="2.1.100" />
+    <PackageReference Include="FluentValidation" Version="12.2.0" />
+    <PackageReference Include="FluentValidation.DependencyInjectionExtensions" Version="12.2.0" />
+    <PackageReference Include="LumexUI" Version="2.4.0" />
+    <PackageReference Include="Microsoft.AspNetCore.Identity.EntityFrameworkCore" Version="10.0.14" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Design" Version="10.0.14">
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+      <PrivateAssets>all</PrivateAssets>
+    </PackageReference>
+    <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="10.0.4" />
+    <PackageReference Include="TailwindMerge.NET" Version="1.5.0" />
+    <PackageReference Include="YoutubeExplode" Version="6.6.3" />
+  </ItemGroup>
+
+  <Target Name="EnsureTailwindCli">
+    <MakeDir Directories="$(TailwindCliCacheDir)" />
+    <Exec Condition="!Exists('$(TailwindCliPath)')"
+          Command="curl -sSL https://github.com/tailwindlabs/tailwindcss/releases/download/v4.3.5/tailwindcss-linux-x64 -o &quot;$(TailwindCliPath).tmp&quot; &amp;&amp; chmod +x &quot;$(TailwindCliPath).tmp&quot; &amp;&amp; mv &quot;$(TailwindCliPath).tmp&quot; &quot;$(TailwindCliPath)&quot;" />
+  </Target>
+
+  <Target Name="BuildTailwindCss" DependsOnTargets="CopyContents;EnsureTailwindCli" BeforeTargets="AssignTargetPaths;ResolveProjectStaticWebAssets;Build">
+    <MakeDir Directories="$(MSBuildProjectDirectory)/wwwroot/css" />
+    <Exec Command="&quot;$(TailwindCliPath)&quot; -i &quot;$(MSBuildProjectDirectory)/Styles/app.css&quot; -o &quot;$(MSBuildProjectDirectory)/wwwroot/css/app.css&quot; $(TailwindCssArgs)" />
+  </Target>
+
+</Project>

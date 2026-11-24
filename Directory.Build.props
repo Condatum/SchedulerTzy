@@ -1,0 +1,6 @@
+<Project>
+  <PropertyGroup>
+    <!-- Arch Linux .NET 10 SDK omits local AspNetCore PrunePackageData manifests; allow NuGet pack resolution. -->
+    <AllowMissingPrunePackageData>true</AllowMissingPrunePackageData>
+  </PropertyGroup>
+</Project>
