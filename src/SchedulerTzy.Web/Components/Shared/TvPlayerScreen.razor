@@ -47,8 +47,43 @@
                         @onclick="ToggleFullscreenAsync"
                         aria-label="@(_isFullscreen ? "Exit fullscreen" : "Enter fullscreen")"
                         title="@(_isFullscreen ? "Exit fullscreen" : "Fullscreen")"
-                        class="cursor-pointer rounded-md border border-white/15 bg-black/65 px-2 py-1 text-[11px] font-semibold text-zinc-200 backdrop-blur-sm transition hover:border-sky-400/60 hover:text-white">
-                    @(_isFullscreen ? "Exit Full" : "Full")
+                        class="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-white/15 bg-black/65 px-2.5 py-1 text-[11px] font-semibold text-zinc-200 backdrop-blur-sm transition hover:border-sky-400/60 hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-400">
+                    @if (_isFullscreen)
+                    {
+                        <svg xmlns="http://www.w3.org/2000/svg"
+                             viewBox="0 0 24 24"
+                             fill="none"
+                             stroke="currentColor"
+                             stroke-width="2"
+                             stroke-linecap="round"
+                             stroke-linejoin="round"
+                             class="h-3.5 w-3.5 shrink-0"
+                             aria-hidden="true">
+                            <polyline points="4 14 10 14 10 20" />
+                            <line x1="3" y1="21" x2="10" y2="14" />
+                            <polyline points="20 10 14 10 14 4" />
+                            <line x1="21" y1="3" x2="14" y2="10" />
+                        </svg>
+                        <span>Exit fullscreen</span>
+                    }
+                    else
+                    {
+                        <svg xmlns="http://www.w3.org/2000/svg"
+                             viewBox="0 0 24 24"
+                             fill="none"
+                             stroke="currentColor"
+                             stroke-width="2"
+                             stroke-linecap="round"
+                             stroke-linejoin="round"
+                             class="h-3.5 w-3.5 shrink-0"
+                             aria-hidden="true">
+                            <polyline points="15 3 21 3 21 9" />
+                            <line x1="21" y1="3" x2="14" y2="10" />
+                            <polyline points="9 21 3 21 3 15" />
+                            <line x1="3" y1="21" x2="10" y2="14" />
+                        </svg>
+                        <span>Fullscreen</span>
+                    }
                 </button>
             </div>
         </div>
