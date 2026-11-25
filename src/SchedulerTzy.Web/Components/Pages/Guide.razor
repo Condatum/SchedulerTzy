@@ -3,20 +3,21 @@
 @using System.Globalization
 @inject ITvGuideReadRepository TvGuideRepository
 @inject NavigationManager Navigation
+@inject IJSRuntime JS
 @inject TwMerge TwMerge
 @implements IAsyncDisposable
 
-<PageTitle>TV Guide · SchedulerTzy</PageTitle>
+<PageTitle>Timestamps · SchedulerTzy</PageTitle>
 
 <div class="mx-auto max-w-7xl space-y-5 px-4 py-6 sm:px-6">
-    @* Guide Header & Controls *@
+    @* Timestamps Header & Controls *@
     <div class="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-zinc-800/90 bg-zinc-900/80 px-4 py-4 shadow-lg sm:px-6">
         <div>
             <p class="font-mono text-[11px] font-semibold tracking-widest text-sky-400 uppercase">
                 24-Hour Broadcast Schedule
             </p>
             <h1 class="mt-0.5 text-xl font-bold tracking-tight text-zinc-50 sm:text-2xl">
-                Electronic Program Guide
+                Broadcast Timestamps
             </h1>
         </div>
 
@@ -145,21 +146,39 @@
                     @foreach (var row in _rows)
                     {
                         var segments = BuildProjectedSegments(row, windowStartUtc, windowEndUtc, windowTotalSeconds, refTz);
+                        var liveSegment = segments.FirstOrDefault(s => s.IsAiringNow);
+                        var rowThumbUrl = liveSegment?.Slot.ThumbnailUrl ?? segments.FirstOrDefault()?.Slot.ThumbnailUrl;
 
                         <div @key="row.ChannelId" class="epg-channel-row flex min-h-[88px] items-stretch bg-zinc-950/70 transition-colors hover:bg-zinc-900/40">
                             <a href="@($"/watch/{row.Slug}")"
-                               class="sticky left-0 z-20 flex w-44 shrink-0 flex-col justify-center border-r border-zinc-800 bg-zinc-900/95 px-4 py-3 backdrop-blur-sm transition hover:bg-zinc-800/90 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-sky-400 sm:w-56">
-                                <div class="flex items-center gap-2">
-                                    <span class="tv-clock rounded border border-zinc-700 bg-zinc-950 px-1.5 py-0.5 font-mono text-[11px] font-bold text-zinc-100">
-                                        CH @row.ChannelNumber
-                                    </span>
-                                    <span class="epg-slot-title text-sm font-semibold text-zinc-100">
-                                        @row.Name
+                               class="sticky left-0 z-20 flex w-44 shrink-0 items-center gap-2.5 border-r border-zinc-800 bg-zinc-900/95 px-3 py-3 backdrop-blur-sm transition hover:bg-zinc-800/90 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-sky-400 sm:w-56">
+                                <div class="hidden aspect-video w-14 shrink-0 overflow-hidden rounded-md border border-zinc-800 bg-zinc-950 sm:block">
+                                    @if (!string.IsNullOrWhiteSpace(rowThumbUrl))
+                                    {
+                                        <img src="@rowThumbUrl"
+                                             alt="@row.Name"
+                                             loading="lazy"
+                                             decoding="async"
+                                             class="@($"h-full w-full object-cover {(liveSegment is not null ? "" : "opacity-60")}")" />
+                                    }
+                                    else
+                                    {
+                                        <div class="smpte-bars h-full w-full opacity-70" aria-hidden="true"></div>
+                                    }
+                                </div>
+                                <div class="min-w-0 flex-1">
+                                    <div class="flex items-center gap-1.5">
+                                        <span class="tv-clock shrink-0 rounded border border-zinc-700 bg-zinc-950 px-1.5 py-0.5 font-mono text-[10px] font-bold text-zinc-100">
+                                            CH @row.ChannelNumber
+                                        </span>
+                                        <span class="epg-slot-title text-sm font-semibold text-zinc-100">
+                                            @row.Name
+                                        </span>
+                                    </div>
+                                    <span class="epg-slot-title mt-1 block text-[11px] text-zinc-400">
+                                        @row.Category · @row.TimeZoneId
                                     </span>
                                 </div>
-                                <span class="epg-slot-title mt-1 text-[11px] text-zinc-400">
-                                    @row.Category · @row.TimeZoneId
-                                </span>
                             </a>
 
                             <div class="relative h-[88px] shrink-0" style="@($"width: {FormatPx(TimelineWidthPx)};")">
@@ -181,13 +200,14 @@
                                     {
                                         var slot = segment.Slot;
 
-                                        <a @key="segment.Key"
-                                           href="@($"/watch/{row.Slug}")"
-                                           aria-label="@($"{slot.Title} ({segment.TimeRangeLabel}) on CH {row.ChannelNumber} {row.Name}")"
-                                           title="@($"{slot.Title} · {segment.TimeRangeLabel}")"
-                                           style="@($"left: {FormatPx(segment.LeftPx)}; width: {FormatPx(segment.WidthPx)};")"
-                                           class="@GetSlotBlockClass(segment.IsAiringNow)">
-                                            <div class="flex min-w-0 items-center justify-between gap-1.5">
+                                        <button @key="segment.Key"
+                                                type="button"
+                                                @onclick="() => OpenSlotDetailsAsync(row, segment)"
+                                                aria-label="@($"{slot.Title} ({segment.TimeRangeLabel}) on CH {row.ChannelNumber} {row.Name} — view broadcast details")"
+                                                title="@($"{slot.Title} · {segment.TimeRangeLabel}")"
+                                                style="@($"left: {FormatPx(segment.LeftPx)}; width: {FormatPx(segment.WidthPx)};")"
+                                                class="@GetSlotBlockClass(segment.IsAiringNow)">
+                                            <div class="flex w-full min-w-0 items-center justify-between gap-1.5">
                                                 <span class="epg-slot-title text-xs font-semibold text-zinc-100">
                                                     @slot.Title
                                                 </span>
@@ -198,10 +218,10 @@
                                                     </span>
                                                 }
                                             </div>
-                                            <span class="tv-clock epg-slot-title mt-1 block font-mono text-[10px] text-zinc-400">
+                                            <span class="tv-clock epg-slot-title mt-1 block w-full font-mono text-[10px] text-zinc-400">
                                                 @segment.TimeRangeLabel
                                             </span>
-                                        </a>
+                                        </button>
                                     }
                                 }
                             </div>
@@ -212,6 +232,112 @@
         </div>
     }
 </div>
+
+<dialog @ref="_slotDetailsDialogRef"
+        id="slot-details-dialog"
+        closedby="any"
+        aria-labelledby="slot-details-title"
+        class="m-auto w-[calc(100%-2rem)] max-w-lg rounded-2xl border border-zinc-800 bg-zinc-900 p-0 text-zinc-100 shadow-2xl overscroll-contain backdrop:overflow-hidden backdrop:overscroll-contain backdrop:bg-black/75 backdrop:backdrop-blur-xs">
+    @if (_selectedProgram is { } details)
+    {
+        var status = ResolveProgramStatus(details.SlotStartUtc, details.SlotEndUtc);
+
+        <div class="overflow-hidden rounded-2xl">
+            @if (!string.IsNullOrWhiteSpace(details.ThumbnailUrl))
+            {
+                <div class="relative aspect-video w-full bg-zinc-950">
+                    <img src="@details.ThumbnailUrl"
+                         alt="@details.Title"
+                         class="h-full w-full object-cover" />
+                    <div class="absolute inset-0 bg-gradient-to-t from-zinc-900 via-zinc-900/20 to-transparent"></div>
+                    <span class="@GetStatusPillClass(status) absolute top-3 left-3">
+                        @if (status == ProgramStatus.LiveNow)
+                        {
+                            <span class="h-1.5 w-1.5 rounded-full bg-white animate-pulse"></span>
+                        }
+                        @GetStatusLabel(status)
+                    </span>
+                </div>
+            }
+
+            <div class="space-y-4 p-6">
+                <div class="flex items-start justify-between gap-3">
+                    <div class="min-w-0">
+                        <p class="font-mono text-xs font-semibold tracking-wider text-sky-400 uppercase">
+                            CH @details.ChannelNumber · @details.ChannelName
+                        </p>
+                        <h2 id="slot-details-title" class="mt-1 text-lg font-bold leading-snug text-zinc-50">
+                            @details.Title
+                        </h2>
+                    </div>
+
+                    <button type="button"
+                            aria-label="Close program details"
+                            @onclick="CloseSlotDetailsAsync"
+                            class="min-h-9 shrink-0 cursor-pointer rounded-lg border border-zinc-700 bg-zinc-800 px-2.5 text-xs font-medium text-zinc-300 transition hover:bg-zinc-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-400">
+                        Close
+                    </button>
+                </div>
+
+                <dl class="grid grid-cols-1 gap-3 rounded-xl border border-zinc-800 bg-zinc-950/80 p-4 text-sm sm:grid-cols-2">
+                    <div>
+                        <dt class="text-[11px] font-semibold tracking-wider text-zinc-500 uppercase">Airs At</dt>
+                        <dd class="tv-clock mt-1 font-mono text-sm font-semibold text-zinc-100">
+                            @details.AirsAtLabel
+                        </dd>
+                    </div>
+
+                    <div>
+                        <dt class="text-[11px] font-semibold tracking-wider text-zinc-500 uppercase">Ends At</dt>
+                        <dd class="tv-clock mt-1 font-mono text-sm font-semibold text-zinc-100">
+                            @details.EndsAtLabel
+                        </dd>
+                    </div>
+
+                    <div>
+                        <dt class="text-[11px] font-semibold tracking-wider text-zinc-500 uppercase">Status</dt>
+                        <dd class="mt-1">
+                            <span class="@GetStatusPillClass(status)">
+                                @if (status == ProgramStatus.LiveNow)
+                                {
+                                    <span class="h-1.5 w-1.5 rounded-full bg-white animate-pulse"></span>
+                                }
+                                @GetStatusLabel(status)
+                            </span>
+                        </dd>
+                    </div>
+
+                    <div>
+                        <dt class="text-[11px] font-semibold tracking-wider text-zinc-500 uppercase">Duration</dt>
+                        <dd class="tv-clock mt-1 font-mono text-sm text-zinc-200">
+                            @details.DurationLabel
+                        </dd>
+                    </div>
+                </dl>
+
+                <p class="text-xs text-zinc-400">
+                    Times shown in <span class="font-mono text-zinc-300">@_referenceTimeZoneId</span>
+                    @if (!string.Equals(details.ChannelTimeZoneId, _referenceTimeZoneId, StringComparison.OrdinalIgnoreCase))
+                    {
+                        <span> · Channel timezone: <span class="font-mono text-zinc-300">@details.ChannelTimeZoneId</span></span>
+                    }
+                </p>
+
+                <div class="flex flex-wrap items-center justify-end gap-2.5 border-t border-zinc-800 pt-4">
+                    <button type="button"
+                            @onclick="CloseSlotDetailsAsync"
+                            class="min-h-10 cursor-pointer rounded-xl border border-zinc-700 bg-zinc-800 px-4 py-2 text-sm font-medium text-zinc-200 transition hover:bg-zinc-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-400">
+                        Close
+                    </button>
+                    <a href="@($"/watch/{details.ChannelSlug}")"
+                       class="inline-flex min-h-10 items-center justify-center rounded-xl bg-sky-500 px-4 py-2 text-sm font-semibold text-zinc-950 transition hover:bg-sky-400 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-300">
+                        Go to Channel (CH @details.ChannelNumber) →
+                    </a>
+                </div>
+            </div>
+        </div>
+    }
+</dialog>
 
 @code {
     private const int SecondsPerDay = 86_400;
@@ -235,6 +361,10 @@
     private bool _isTodaySelected = true;
     private bool _isLoading = true;
     private DateTimeOffset _utcNow = DateTimeOffset.UtcNow;
+
+    private ElementReference _slotDetailsDialogRef;
+    private IJSObjectReference? _dialogModule;
+    private SelectedProgramDetails? _selectedProgram;
 
     private PeriodicTimer? _timer;
     private CancellationTokenSource? _cts;
@@ -418,7 +548,11 @@
                     leftPx,
                     widthPx,
                     isAiringNow,
-                    timeRangeLabel));
+                    timeRangeLabel,
+                    slotStartUtc,
+                    slotEndUtc,
+                    refStart,
+                    refEnd));
             }
         }
 
@@ -426,8 +560,83 @@
         return segments;
     }
 
+    private async Task OpenSlotDetailsAsync(EpgChannelRow row, ProjectedEpgSegment segment)
+    {
+        _selectedProgram = new SelectedProgramDetails(
+            row.ChannelNumber,
+            row.Name,
+            row.Slug,
+            row.TimeZoneId,
+            segment.Slot.Title,
+            segment.Slot.ThumbnailUrl,
+            segment.RefStart.ToString("ddd, HH:mm:ss", CultureInfo.InvariantCulture),
+            segment.RefEnd.ToString("ddd, HH:mm:ss", CultureInfo.InvariantCulture),
+            FormatDuration(segment.Slot.DurationSeconds),
+            segment.SlotStartUtc,
+            segment.SlotEndUtc);
+
+        StateHasChanged();
+
+        try
+        {
+            _dialogModule ??= await JS.InvokeAsync<IJSObjectReference>("import", "./js/tv-player.js");
+            await _dialogModule.InvokeVoidAsync("openModalDialog", _slotDetailsDialogRef);
+        }
+        catch (Exception ex) when (ex is JSDisconnectedException or TaskCanceledException or OperationCanceledException or ObjectDisposedException)
+        {
+            // Ignore transient circuit disconnects.
+        }
+    }
+
+    private async Task CloseSlotDetailsAsync()
+    {
+        if (_dialogModule is not null)
+        {
+            try
+            {
+                await _dialogModule.InvokeVoidAsync("closeModalDialog", _slotDetailsDialogRef);
+            }
+            catch (Exception ex) when (ex is JSDisconnectedException or TaskCanceledException or OperationCanceledException or ObjectDisposedException)
+            {
+                // Ignore transient circuit disconnects.
+            }
+        }
+    }
+
+    private ProgramStatus ResolveProgramStatus(DateTimeOffset slotStartUtc, DateTimeOffset slotEndUtc)
+    {
+        if (_utcNow >= slotStartUtc && _utcNow < slotEndUtc)
+        {
+            return ProgramStatus.LiveNow;
+        }
+
+        return _utcNow < slotStartUtc ? ProgramStatus.Upcoming : ProgramStatus.Aired;
+    }
+
+    private static string GetStatusLabel(ProgramStatus status) => status switch
+    {
+        ProgramStatus.LiveNow => "Live Now",
+        ProgramStatus.Upcoming => "Upcoming",
+        _ => "Aired"
+    };
+
+    private static string GetStatusPillClass(ProgramStatus status) => status switch
+    {
+        ProgramStatus.LiveNow => "inline-flex items-center gap-1.5 rounded-full bg-red-600 px-2.5 py-0.5 font-mono text-[11px] font-bold tracking-wider text-white uppercase shadow",
+        ProgramStatus.Upcoming => "inline-flex items-center gap-1.5 rounded-full border border-sky-500/40 bg-sky-500/15 px-2.5 py-0.5 font-mono text-[11px] font-semibold tracking-wider text-sky-300 uppercase",
+        _ => "inline-flex items-center gap-1.5 rounded-full border border-zinc-700 bg-zinc-800 px-2.5 py-0.5 font-mono text-[11px] font-semibold tracking-wider text-zinc-400 uppercase"
+    };
+
+    private static string FormatDuration(int totalSeconds)
+    {
+        var ts = TimeSpan.FromSeconds(Math.Max(0, totalSeconds));
+        return ts.TotalHours >= 1
+            ? $"{(int)ts.TotalHours}h {ts.Minutes:D2}m {ts.Seconds:D2}s"
+            : $"{ts.Minutes}m {ts.Seconds:D2}s";
+    }
+
     private string GetSlotBlockClass(bool isAiringNow) => TwMerge.Merge(
-        "absolute top-2 bottom-2 flex min-w-0 flex-col justify-center overflow-hidden rounded-xl border px-2.5 py-1.5 transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-sky-400",
+        "absolute top-2 bottom-2 flex min-w-0 cursor-pointer flex-col justify-center overflow-hidden rounded-xl border px-2.5 py-1.5 text-left transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-sky-400",
         isAiringNow
             ? "border-sky-400/80 bg-sky-950/70 shadow-md ring-1 ring-sky-400/40 hover:bg-sky-900/80"
             : "border-zinc-700/80 bg-zinc-900/90 hover:border-zinc-500 hover:bg-zinc-800/95") ?? string.Empty;
@@ -435,13 +644,37 @@
     private static string FormatPx(double px) =>
         $"{px.ToString("F2", CultureInfo.InvariantCulture)}px";
 
+    private enum ProgramStatus
+    {
+        LiveNow,
+        Upcoming,
+        Aired
+    }
+
     private sealed record ProjectedEpgSegment(
         string Key,
         EpgSlotDto Slot,
         double LeftPx,
         double WidthPx,
         bool IsAiringNow,
-        string TimeRangeLabel);
+        string TimeRangeLabel,
+        DateTimeOffset SlotStartUtc,
+        DateTimeOffset SlotEndUtc,
+        DateTimeOffset RefStart,
+        DateTimeOffset RefEnd);
+
+    private sealed record SelectedProgramDetails(
+        int ChannelNumber,
+        string ChannelName,
+        string ChannelSlug,
+        string ChannelTimeZoneId,
+        string Title,
+        string ThumbnailUrl,
+        string AirsAtLabel,
+        string EndsAtLabel,
+        string DurationLabel,
+        DateTimeOffset SlotStartUtc,
+        DateTimeOffset SlotEndUtc);
 
     public async ValueTask DisposeAsync()
     {
@@ -470,6 +703,20 @@
             {
                 // Expected during teardown.
             }
+        }
+
+        if (_dialogModule is not null)
+        {
+            try
+            {
+                await _dialogModule.DisposeAsync();
+            }
+            catch (Exception ex) when (ex is JSDisconnectedException or TaskCanceledException or OperationCanceledException or ObjectDisposedException)
+            {
+                // Circuit already closed.
+            }
+
+            _dialogModule = null;
         }
 
         _cts?.Dispose();

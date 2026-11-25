@@ -44,7 +44,7 @@
                         </LumexButton>
                         <a href="/guide"
                            class="inline-flex items-center justify-center rounded-xl border border-zinc-700 bg-zinc-800 px-4 py-2 text-sm font-semibold text-zinc-100 transition hover:bg-zinc-700">
-                            Open TV Guide
+                            Open Timestamps
                         </a>
                     </div>
                 </LumexCardBody>
@@ -155,7 +155,7 @@
 
                         <a href="/guide"
                            class="inline-flex h-8 items-center rounded-lg border border-zinc-700 bg-zinc-800/80 px-3 text-xs font-semibold text-zinc-100 transition hover:border-sky-500/60 hover:bg-zinc-800">
-                            TV Guide
+                            Timestamps
                         </a>
                     </div>
                 </div>
@@ -289,7 +289,7 @@
                         </div>
                         <a href="/guide"
                            class="text-xs font-semibold text-sky-400 transition hover:text-sky-300">
-                            24h Guide →
+                            24h Timestamps →
                         </a>
                     </div>
 
@@ -313,64 +313,84 @@
                             var isCurrent = channel.Id == _activeChannel.Id;
                             _sidebarStates.TryGetValue(channel.Id, out var sideState);
                             var isChannelLive = sideState is { IsOnAir: true, NowPlaying: not null };
+                            var sideThumbUrl = sideState?.NowPlaying?.ThumbnailUrl ?? sideState?.UpNext?.ThumbnailUrl;
+                            var sideThumbAlt = sideState?.NowPlaying?.Title ?? sideState?.UpNext?.Title ?? channel.Name;
 
                             <a @key="channel.Id"
                                href="@($"/watch/{channel.Slug}")"
                                class="@GetSidebarChannelClass(isCurrent)">
-                                <div class="flex items-center justify-between gap-2">
-                                    <div class="flex min-w-0 items-center gap-2">
-                                        <span class="tv-clock shrink-0 rounded-md border border-zinc-700 bg-zinc-950 px-2 py-0.5 font-mono text-xs font-bold text-zinc-100">
+                                <div class="flex items-start gap-3">
+                                    <div class="relative aspect-video w-20 shrink-0 overflow-hidden rounded-lg border border-zinc-800 bg-zinc-950 sm:w-24">
+                                        @if (!string.IsNullOrWhiteSpace(sideThumbUrl))
+                                        {
+                                            <img src="@sideThumbUrl"
+                                                 alt="@sideThumbAlt"
+                                                 loading="lazy"
+                                                 decoding="async"
+                                                 class="@($"h-full w-full object-cover {(isChannelLive ? "" : "opacity-55 grayscale-[30%]")}")" />
+                                        }
+                                        else
+                                        {
+                                            <div class="smpte-bars h-full w-full opacity-70" aria-hidden="true"></div>
+                                        }
+
+                                        <span class="tv-clock absolute bottom-1 left-1 rounded bg-black/80 px-1.5 py-0.5 font-mono text-[10px] font-bold text-zinc-100 backdrop-blur-xs">
                                             CH @channel.ChannelNumber
-                                        </span>
-                                        <span class="epg-slot-title text-sm font-semibold text-zinc-100">
-                                            @channel.Name
                                         </span>
                                     </div>
 
-                                    @if (isCurrent)
-                                    {
-                                        <span class="shrink-0 rounded-full bg-sky-500/20 px-2 py-0.5 text-[10px] font-bold tracking-wider text-sky-300 uppercase">
-                                            Tuned
-                                        </span>
-                                    }
-                                    else if (isChannelLive)
-                                    {
-                                        <span class="inline-flex shrink-0 items-center gap-1 text-[10px] font-semibold text-red-400 uppercase">
-                                            <span class="h-1.5 w-1.5 rounded-full bg-red-500"></span>
-                                            Live
-                                        </span>
-                                    }
-                                    else
-                                    {
-                                        <span class="shrink-0 text-[10px] font-semibold text-amber-400 uppercase">
-                                            Standby
-                                        </span>
-                                    }
-                                </div>
+                                    <div class="min-w-0 flex-1">
+                                        <div class="flex items-center justify-between gap-2">
+                                            <span class="epg-slot-title text-sm font-semibold text-zinc-100">
+                                                @channel.Name
+                                            </span>
 
-                                <div class="mt-2 min-w-0">
-                                    @if (sideState is { IsOnAir: true, NowPlaying: { } sideNow })
-                                    {
-                                        <p class="epg-slot-title text-xs font-medium text-zinc-200" title="@sideNow.Title">
-                                            @sideNow.Title
-                                        </p>
-                                        <p class="tv-clock mt-0.5 text-[11px] text-zinc-400">
-                                            @FormatDuration(sideNow.RemainingSeconds) remaining · @channel.Category
-                                        </p>
-                                    }
-                                    else if (sideState?.UpNext is { } sideUpNext)
-                                    {
-                                        <p class="epg-slot-title text-xs text-zinc-400" title="@sideUpNext.Title">
-                                            Off-Air · Next: @sideUpNext.Title
-                                        </p>
-                                        <p class="tv-clock mt-0.5 text-[11px] text-zinc-500">
-                                            Starts in @FormatCountdown(sideUpNext.StartsInSeconds)
-                                        </p>
-                                    }
-                                    else
-                                    {
-                                        <p class="text-xs text-zinc-500">Off-Air · @channel.Category</p>
-                                    }
+                                            @if (isCurrent)
+                                            {
+                                                <span class="shrink-0 rounded-full bg-sky-500/20 px-2 py-0.5 text-[10px] font-bold tracking-wider text-sky-300 uppercase">
+                                                    Tuned
+                                                </span>
+                                            }
+                                            else if (isChannelLive)
+                                            {
+                                                <span class="inline-flex shrink-0 items-center gap-1 text-[10px] font-semibold text-red-400 uppercase">
+                                                    <span class="h-1.5 w-1.5 rounded-full bg-red-500"></span>
+                                                    Live
+                                                </span>
+                                            }
+                                            else
+                                            {
+                                                <span class="shrink-0 text-[10px] font-semibold text-amber-400 uppercase">
+                                                    Standby
+                                                </span>
+                                            }
+                                        </div>
+
+                                        <div class="mt-1.5 min-w-0">
+                                            @if (sideState is { IsOnAir: true, NowPlaying: { } sideNow })
+                                            {
+                                                <p class="epg-slot-title text-xs font-medium text-zinc-200" title="@sideNow.Title">
+                                                    @sideNow.Title
+                                                </p>
+                                                <p class="tv-clock mt-0.5 text-[11px] text-zinc-400">
+                                                    @FormatDuration(sideNow.RemainingSeconds) remaining · @channel.Category
+                                                </p>
+                                            }
+                                            else if (sideState?.UpNext is { } sideUpNext)
+                                            {
+                                                <p class="epg-slot-title text-xs text-zinc-400" title="@sideUpNext.Title">
+                                                    Off-Air · Next: @sideUpNext.Title
+                                                </p>
+                                                <p class="tv-clock mt-0.5 text-[11px] text-zinc-500">
+                                                    Starts in @FormatCountdown(sideUpNext.StartsInSeconds)
+                                                </p>
+                                            }
+                                            else
+                                            {
+                                                <p class="text-xs text-zinc-500">Off-Air · @channel.Category</p>
+                                            }
+                                        </div>
+                                    </div>
                                 </div>
                             </a>
                         }

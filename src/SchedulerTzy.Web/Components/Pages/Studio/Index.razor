@@ -144,19 +144,43 @@
                         <div class="rounded-xl border border-zinc-800 bg-zinc-950/90 p-3">
                             @if (state.IsOnAir && state.NowPlaying is not null)
                             {
-                                <p class="text-xs font-semibold tracking-wide text-emerald-400 uppercase">Now Broadcasting</p>
-                                <p class="mt-0.5 truncate text-sm font-medium text-zinc-100">@state.NowPlaying.Title</p>
-                                <p class="mt-0.5 font-mono text-xs text-zinc-400">
-                                    @FormatDuration(state.NowPlaying.RemainingSeconds) remaining
-                                </p>
+                                <div class="flex items-center gap-3">
+                                    @if (!string.IsNullOrWhiteSpace(state.NowPlaying.ThumbnailUrl))
+                                    {
+                                        <img src="@state.NowPlaying.ThumbnailUrl"
+                                             alt="@state.NowPlaying.Title"
+                                             loading="lazy"
+                                             decoding="async"
+                                             class="aspect-video w-20 shrink-0 rounded-lg border border-zinc-800 object-cover" />
+                                    }
+                                    <div class="min-w-0 flex-1">
+                                        <p class="text-xs font-semibold tracking-wide text-emerald-400 uppercase">Now Broadcasting</p>
+                                        <p class="mt-0.5 truncate text-sm font-medium text-zinc-100">@state.NowPlaying.Title</p>
+                                        <p class="mt-0.5 font-mono text-xs text-zinc-400">
+                                            @FormatDuration(state.NowPlaying.RemainingSeconds) remaining
+                                        </p>
+                                    </div>
+                                </div>
                             }
                             else if (state.UpNext is not null)
                             {
-                                <p class="text-xs font-semibold tracking-wide text-zinc-400 uppercase">Up Next</p>
-                                <p class="mt-0.5 truncate text-sm font-medium text-zinc-200">@state.UpNext.Title</p>
-                                <p class="mt-0.5 font-mono text-xs text-zinc-500">
-                                    Starts in @FormatDuration(state.UpNext.StartsInSeconds)
-                                </p>
+                                <div class="flex items-center gap-3">
+                                    @if (!string.IsNullOrWhiteSpace(state.UpNext.ThumbnailUrl))
+                                    {
+                                        <img src="@state.UpNext.ThumbnailUrl"
+                                             alt="@state.UpNext.Title"
+                                             loading="lazy"
+                                             decoding="async"
+                                             class="aspect-video w-20 shrink-0 rounded-lg border border-zinc-800 object-cover opacity-65" />
+                                    }
+                                    <div class="min-w-0 flex-1">
+                                        <p class="text-xs font-semibold tracking-wide text-zinc-400 uppercase">Up Next</p>
+                                        <p class="mt-0.5 truncate text-sm font-medium text-zinc-200">@state.UpNext.Title</p>
+                                        <p class="mt-0.5 font-mono text-xs text-zinc-500">
+                                            Starts in @FormatDuration(state.UpNext.StartsInSeconds)
+                                        </p>
+                                    </div>
+                                </div>
                             }
                             else
                             {
@@ -334,7 +358,7 @@
                    @bind="_channelForm.IsPublic"
                    class="h-4 w-4 rounded border-zinc-600 bg-zinc-950 accent-emerald-500 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-400" />
             <label for="channel-is-public" class="text-sm text-zinc-300 select-none">
-                List channel in the public Live TV directory and TV Guide
+                List channel in the public Live TV directory and Timestamps
             </label>
         </div>
 
