@@ -442,8 +442,8 @@
                                     <label for="slot-duration-override" class="block text-sm font-medium text-zinc-200">Duration Override (sec)</label>
                                     <input id="slot-duration-override"
                                            type="number"
-                                           min="5"
-                                           max="43200"
+                                           min="1"
+                                           max="86400"
                                            placeholder="@GetDefaultDurationPlaceholder()"
                                            value="@_singleSlotCustomDuration"
                                            @onchange="OnSingleSlotCustomDurationChanged"
@@ -772,7 +772,25 @@
     {
         if (firstRender)
         {
+            await EnsureTvPlayerModuleAsync();
+        }
+    }
+
+    private async Task<IJSObjectReference?> EnsureTvPlayerModuleAsync()
+    {
+        if (_tvPlayerModule is not null)
+        {
+            return _tvPlayerModule;
+        }
+
+        try
+        {
             _tvPlayerModule = await JS.InvokeAsync<IJSObjectReference>("import", "./js/tv-player.js");
+            return _tvPlayerModule;
+        }
+        catch (Exception ex) when (ex is JSDisconnectedException or TaskCanceledException or OperationCanceledException or ObjectDisposedException)
+        {
+            return null;
         }
     }
 
@@ -813,10 +831,10 @@
                 _blockStartTimeInitialized = true;
             }
         }
-        catch (Exception ex)
+        catch (Exception)
         {
             _channel = null;
-            _loadError = $"Unable to load channel: {ex.Message}";
+            _loadError = "Unable to load this channel right now. Please refresh and try again.";
         }
         finally
         {
@@ -1003,7 +1021,7 @@
         _showWatchLiveBannerLink = false;
         _errorBanner = null;
 
-        var sourceVideos = _importedVideos;
+        var sourceVideos = _importedVideos.Count > 0 ? _importedVideos : _libraryVideos;
         if (sourceVideos.Count == 0)
         {
             _blockError = "Import a YouTube playlist/video (or load sample clips) in Step 1 before scheduling a playlist block.";
@@ -1148,9 +1166,17 @@
 
     private async Task OpenClearDialogAsync()
     {
-        if (_tvPlayerModule is not null)
+        var module = await EnsureTvPlayerModuleAsync();
+        if (module is not null)
         {
-            await _tvPlayerModule.InvokeVoidAsync("openModalDialog", _clearDialogRef);
+            try
+            {
+                await module.InvokeVoidAsync("openModalDialog", _clearDialogRef);
+            }
+            catch (Exception ex) when (ex is JSDisconnectedException or TaskCanceledException or OperationCanceledException or ObjectDisposedException)
+            {
+                // Ignore transient circuit disconnects.
+            }
         }
     }
 
@@ -1158,7 +1184,14 @@
     {
         if (_tvPlayerModule is not null)
         {
-            await _tvPlayerModule.InvokeVoidAsync("closeModalDialog", _clearDialogRef);
+            try
+            {
+                await _tvPlayerModule.InvokeVoidAsync("closeModalDialog", _clearDialogRef);
+            }
+            catch (Exception ex) when (ex is JSDisconnectedException or TaskCanceledException or OperationCanceledException or ObjectDisposedException)
+            {
+                // Ignore transient circuit disconnects.
+            }
         }
     }
 

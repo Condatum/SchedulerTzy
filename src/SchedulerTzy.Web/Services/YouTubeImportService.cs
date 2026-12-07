@@ -69,7 +69,8 @@ public sealed class YouTubeImportService : IYouTubeImportService
 
         try
         {
-            using var youtube = new YoutubeClient();
+            var httpClient = _httpClientFactory?.CreateClient(nameof(YouTubeImportService)) ?? FallbackHttpClient;
+            var youtube = new YoutubeClient(httpClient);
 
             PlaylistImportResult result;
             var usedFallbackVideo = false;
