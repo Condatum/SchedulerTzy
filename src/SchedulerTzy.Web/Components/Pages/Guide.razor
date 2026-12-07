@@ -101,7 +101,10 @@
             : 0;
         var markerAnchorPx = Math.Max(0, nowLeftPx - 180);
 
-        <div class="epg-scroller relative overflow-x-auto rounded-2xl border border-zinc-800/90 bg-zinc-950 shadow-2xl">
+        <div class="epg-scroller relative overflow-x-auto rounded-2xl border border-zinc-800/90 bg-zinc-950 shadow-2xl focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-400"
+             tabindex="0"
+             role="region"
+             aria-label="24-hour broadcast schedule grid">
             <div class="relative w-max">
                 @* 24h Hour Ruler Header *@
                 <div class="sticky top-0 z-30 flex border-b border-zinc-800 bg-zinc-900/95 backdrop-blur-md">
@@ -237,6 +240,7 @@
         id="slot-details-dialog"
         closedby="any"
         aria-labelledby="slot-details-title"
+        @onclose="HandleSlotDetailsClosed"
         class="m-auto w-[calc(100%-2rem)] max-w-lg rounded-2xl border border-zinc-800 bg-zinc-900 p-0 text-zinc-100 shadow-2xl overscroll-contain backdrop:overflow-hidden backdrop:overscroll-contain backdrop:bg-black/75 backdrop:backdrop-blur-xs">
     @if (_selectedProgram is { } details)
     {
@@ -360,6 +364,7 @@
     private DaysOfWeekMask _selectedDayMask = DaysOfWeekMask.EveryDay;
     private bool _isTodaySelected = true;
     private bool _isLoading = true;
+    private int _loadVersion;
     private DateTimeOffset _utcNow = DateTimeOffset.UtcNow;
 
     private ElementReference _slotDetailsDialogRef;
@@ -406,8 +411,15 @@
 
     private async Task LoadGuideAsync()
     {
+        var version = ++_loadVersion;
         _isLoading = true;
-        _rows = await TvGuideRepository.GetPublicGuideAsync(_selectedDayMask);
+        var loadedRows = await TvGuideRepository.GetPublicGuideAsync(_selectedDayMask);
+        if (version != _loadVersion)
+        {
+            return;
+        }
+
+        _rows = loadedRows;
         _isLoading = false;
     }
 
@@ -586,6 +598,11 @@
         {
             // Ignore transient circuit disconnects.
         }
+    }
+
+    private void HandleSlotDetailsClosed()
+    {
+        _selectedProgram = null;
     }
 
     private async Task CloseSlotDetailsAsync()

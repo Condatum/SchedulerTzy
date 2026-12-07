@@ -420,7 +420,25 @@
     {
         if (firstRender)
         {
+            await EnsureTvPlayerModuleAsync();
+        }
+    }
+
+    private async Task<IJSObjectReference?> EnsureTvPlayerModuleAsync()
+    {
+        if (_tvPlayerModule is not null)
+        {
+            return _tvPlayerModule;
+        }
+
+        try
+        {
             _tvPlayerModule = await JS.InvokeAsync<IJSObjectReference>("import", "./js/tv-player.js");
+            return _tvPlayerModule;
+        }
+        catch (Exception ex) when (ex is JSDisconnectedException or TaskCanceledException or OperationCanceledException or ObjectDisposedException)
+        {
+            return null;
         }
     }
 
@@ -449,9 +467,9 @@
                 _channels.Add(new StudioChannelCard(fullChannel, state));
             }
         }
-        catch (Exception ex)
+        catch (Exception)
         {
-            _pageError = $"Unable to load your channels: {ex.Message}";
+            _pageError = "Unable to load your channels right now. Please refresh and try again.";
         }
         finally
         {
@@ -465,9 +483,17 @@
         ResetChannelForm(suggestedNumber);
         _createError = null;
 
-        if (_tvPlayerModule is not null)
+        var module = await EnsureTvPlayerModuleAsync();
+        if (module is not null)
         {
-            await _tvPlayerModule.InvokeVoidAsync("openModalDialog", _createDialogRef);
+            try
+            {
+                await module.InvokeVoidAsync("openModalDialog", _createDialogRef);
+            }
+            catch (Exception ex) when (ex is JSDisconnectedException or TaskCanceledException or OperationCanceledException or ObjectDisposedException)
+            {
+                // Ignore transient circuit disconnects.
+            }
         }
     }
 
@@ -475,7 +501,14 @@
     {
         if (_tvPlayerModule is not null)
         {
-            await _tvPlayerModule.InvokeVoidAsync("closeModalDialog", _createDialogRef);
+            try
+            {
+                await _tvPlayerModule.InvokeVoidAsync("closeModalDialog", _createDialogRef);
+            }
+            catch (Exception ex) when (ex is JSDisconnectedException or TaskCanceledException or OperationCanceledException or ObjectDisposedException)
+            {
+                // Ignore transient circuit disconnects.
+            }
         }
     }
 

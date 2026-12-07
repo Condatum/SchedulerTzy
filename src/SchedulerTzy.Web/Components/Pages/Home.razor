@@ -456,7 +456,7 @@
         _isLoading = _activeChannel is null;
         _channelNotFound = false;
 
-        if (_publicChannels.Count == 0)
+        if (_publicChannels.Count == 0 && string.IsNullOrWhiteSpace(Slug))
         {
             _activeChannel = null;
             _broadcastState = null;
