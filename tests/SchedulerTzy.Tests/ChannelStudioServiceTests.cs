@@ -589,6 +589,41 @@ public sealed class ChannelStudioServiceTests : IAsyncLifetime
         Assert.Equal(DaysOfWeekMask.Monday, mondaySlot.DaysOfWeekMask);
     }
 
+    [Fact]
+    public async Task Scheduling_OtherOwnersPrivateVideo_IsRejected()
+    {
+        var ownerOneChannel = await CreateChannelAsync(115, "idor-guard-channel");
+        var ownerTwoVideos = await _sut.UpsertImportedVideosAsync(
+            [new ImportedVideoDto("priv_vid_o2", "Owner Two Private Clip", "Creator2", "https://i.ytimg.com/vi/priv_vid_o2/hqdefault.jpg", 300)],
+            "PL_O2_PRIV",
+            ownerId: OwnerTwoId);
+
+        var blockResult = await _sut.SchedulePlaylistBlockAsync(
+            ownerOneChannel.Id,
+            OwnerOneId,
+            [ownerTwoVideos[0].Id],
+            startSecondOfDay: 36_000,
+            daysMask: DaysOfWeekMask.EveryDay,
+            replaceOverlaps: false);
+
+        Assert.False(blockResult.Success);
+        Assert.Equal(0, blockResult.ScheduledCount);
+
+        var singleResult = await _sut.AddSingleSlotAsync(
+            ownerOneChannel.Id,
+            OwnerOneId,
+            new SingleSlotFormModel
+            {
+                VideoItemId = ownerTwoVideos[0].Id,
+                StartTime = "10:00",
+                DurationSeconds = 300,
+                DaysOfWeekMask = DaysOfWeekMask.EveryDay
+            },
+            replaceOverlaps: false);
+
+        Assert.False(singleResult.Success);
+    }
+
     private Task<Channel> CreateChannelAsync(int number, string slug) =>
         _sut.CreateChannelAsync(OwnerOneId, new ChannelFormModel
         {

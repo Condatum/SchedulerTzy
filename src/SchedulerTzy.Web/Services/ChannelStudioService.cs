@@ -277,14 +277,25 @@ public sealed class ChannelStudioService(
         var normalizedOwnerId = string.IsNullOrWhiteSpace(ownerId) ? null : ownerId.Trim();
         await using var db = await dbFactory.CreateDbContextAsync(ct);
 
-        var scoped = await db.VideoItems
+        var scopedQuery = db.VideoItems
             .AsNoTracking()
             .Where(v => normalizedOwnerId == null
                 ? v.OwnerId == null
-                : v.OwnerId == normalizedOwnerId || v.OwnerId == null)
-            .ToListAsync(ct);
+                : v.OwnerId == normalizedOwnerId || v.OwnerId == null);
 
-        // Sort client-side after scoping so PostgreSQL and SQLite test providers behave identically on DateTimeOffset.
+        var isSqlite = db.Database.ProviderName?.Contains("Sqlite", StringComparison.OrdinalIgnoreCase) == true;
+        if (!isSqlite)
+        {
+            return await scopedQuery
+                .OrderByDescending(v => normalizedOwnerId != null && v.OwnerId == normalizedOwnerId)
+                .ThenByDescending(v => v.CreatedAtUtc)
+                .ThenBy(v => v.Title)
+                .Take(limit)
+                .ToListAsync(ct);
+        }
+
+        // Sort client-side for SQLite test providers because SQLite cannot ORDER BY DateTimeOffset directly.
+        var scoped = await scopedQuery.ToListAsync(ct);
         return scoped
             .OrderByDescending(v => v.OwnerId == normalizedOwnerId && normalizedOwnerId != null)
             .ThenByDescending(v => v.CreatedAtUtc)
@@ -328,7 +339,7 @@ public sealed class ChannelStudioService(
             var channel = await GetOwnedChannelAsync(db, channelId, ownerId, includeSlots: true, token);
 
             var loadedVideos = await db.VideoItems
-                .Where(v => distinctIds.Contains(v.Id))
+                .Where(v => distinctIds.Contains(v.Id) && (v.OwnerId == ownerId || v.OwnerId == null))
                 .ToDictionaryAsync(v => v.Id, token);
 
             var orderedVideos = new List<VideoItem>(videoItemIds.Count);
@@ -427,7 +438,9 @@ public sealed class ChannelStudioService(
         {
             var channel = await GetOwnedChannelAsync(db, channelId, ownerId, includeSlots: true, token);
 
-            var video = await db.VideoItems.FirstOrDefaultAsync(v => v.Id == form.VideoItemId, token);
+            var video = await db.VideoItems.FirstOrDefaultAsync(
+                v => v.Id == form.VideoItemId && (v.OwnerId == ownerId || v.OwnerId == null),
+                token);
             if (video is null)
             {
                 return (false, "Selected video was not found.");

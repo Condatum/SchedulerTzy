@@ -51,8 +51,12 @@ else
 builder.Services.Configure<ForwardedHeadersOptions>(options =>
 {
     options.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
-    options.KnownIPNetworks.Clear();
-    options.KnownProxies.Clear();
+    options.ForwardLimit = 1;
+    if (builder.Configuration.GetValue<bool>("TrustAllForwardedHeaders"))
+    {
+        options.KnownIPNetworks.Clear();
+        options.KnownProxies.Clear();
+    }
 });
 
 builder.Services.AddDataProtection()
@@ -125,6 +129,7 @@ builder.Services.AddLumexServices();
 builder.Services.AddTailwindMerge();
 builder.Services.AddValidatorsFromAssemblyContaining<Program>();
 
+builder.Services.AddHttpClient(nameof(YouTubeImportService));
 builder.Services.AddSingleton<IBroadcastScheduleEngine, BroadcastScheduleEngine>();
 builder.Services.AddScoped<IYouTubeImportService, YouTubeImportService>();
 builder.Services.AddScoped<ITvGuideReadRepository, TvGuideReadRepository>();
@@ -144,6 +149,14 @@ else
 }
 
 app.UseForwardedHeaders();
+
+app.Use(async (context, next) =>
+{
+    context.Response.Headers.TryAdd("X-Content-Type-Options", "nosniff");
+    context.Response.Headers.TryAdd("Referrer-Policy", "strict-origin-when-cross-origin");
+    context.Response.Headers.TryAdd("X-Frame-Options", "SAMEORIGIN");
+    await next();
+});
 
 if (!app.Environment.IsDevelopment())
 {
