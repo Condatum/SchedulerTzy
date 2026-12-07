@@ -39,11 +39,12 @@ public sealed class BroadcastScheduleEngine : IBroadcastScheduleEngine
             today,
             yesterday,
             nowSec,
-            tz);
+            tz,
+            channelLocalNow.Offset);
 
         var utcNowTruncated = TruncateToSecond(utcNow);
         var minUpNextTotalSec = nowPlaying is not null ? currentEndTotalSec : nowSec + 1;
-        var upNext = FindUpNext(validSlots, todayDate, minUpNextTotalSec, utcNowTruncated, tz);
+        var upNext = FindUpNext(validSlots, todayDate, minUpNextTotalSec, utcNowTruncated, tz, channelLocalNow.Offset);
 
         return new BroadcastState(
             ChannelId: channel.Id,
@@ -148,7 +149,8 @@ public sealed class BroadcastScheduleEngine : IBroadcastScheduleEngine
         DayOfWeek today,
         DayOfWeek yesterday,
         int nowSec,
-        TimeZoneInfo tz)
+        TimeZoneInfo tz,
+        TimeSpan currentLocalOffset)
     {
         // a) Check today's scheduled slots first.
         foreach (var slot in validSlots)
@@ -163,7 +165,7 @@ public sealed class BroadcastScheduleEngine : IBroadcastScheduleEngine
             {
                 var seekOffset = nowSec - slot.StartSecondOfDay;
                 var remaining = slotEnd - nowSec;
-                var program = CreateNowPlayingProgram(slot, todayDate, seekOffset, remaining, tz);
+                var program = CreateNowPlayingProgram(slot, todayDate, seekOffset, remaining, tz, currentLocalOffset);
                 return (program, slotEnd);
             }
         }
@@ -184,7 +186,7 @@ public sealed class BroadcastScheduleEngine : IBroadcastScheduleEngine
             {
                 var seekOffset = (SecondsPerDay - slot.StartSecondOfDay) + nowSec;
                 var remaining = slotEnd - shiftedNowSec;
-                var program = CreateNowPlayingProgram(slot, yesterdayDate, seekOffset, remaining, tz);
+                var program = CreateNowPlayingProgram(slot, yesterdayDate, seekOffset, remaining, tz, preferredOffset: null);
                 return (program, slotEnd - SecondsPerDay);
             }
         }
@@ -197,10 +199,12 @@ public sealed class BroadcastScheduleEngine : IBroadcastScheduleEngine
         DateTime startDate,
         int seekOffsetSeconds,
         int remainingSeconds,
-        TimeZoneInfo tz)
+        TimeZoneInfo tz,
+        TimeSpan? preferredOffset)
     {
         var slotStartLocal = startDate.AddSeconds(slot.StartSecondOfDay);
-        var slotEndLocal = slotStartLocal.AddSeconds(slot.DurationSeconds);
+        var slotStartUtc = ConvertLocalToUtcOffset(slotStartLocal, tz, preferredOffset);
+        var slotEndUtc = slotStartUtc.AddSeconds(slot.DurationSeconds);
 
         return new NowPlayingProgram(
             SlotId: slot.Id,
@@ -212,8 +216,8 @@ public sealed class BroadcastScheduleEngine : IBroadcastScheduleEngine
             DurationSeconds: slot.DurationSeconds,
             SeekOffsetSeconds: seekOffsetSeconds,
             RemainingSeconds: remainingSeconds,
-            SlotStartUtc: ConvertLocalToUtcOffset(slotStartLocal, tz),
-            SlotEndUtc: ConvertLocalToUtcOffset(slotEndLocal, tz));
+            SlotStartUtc: slotStartUtc,
+            SlotEndUtc: slotEndUtc);
     }
 
     private static UpcomingProgram? FindUpNext(
@@ -221,13 +225,15 @@ public sealed class BroadcastScheduleEngine : IBroadcastScheduleEngine
         DateTime todayDate,
         int minStartTotalSec,
         DateTimeOffset utcNowTruncated,
-        TimeZoneInfo tz)
+        TimeZoneInfo tz,
+        TimeSpan currentLocalOffset)
     {
         for (var dayOffset = 0; dayOffset <= 7; dayOffset++)
         {
             var targetDate = todayDate.AddDays(dayOffset);
             var targetDay = targetDate.DayOfWeek;
             var dayBaseSeconds = dayOffset * SecondsPerDay;
+            TimeSpan? preferredOffset = dayOffset == 0 ? currentLocalOffset : null;
 
             foreach (var slot in validSlots)
             {
@@ -243,7 +249,7 @@ public sealed class BroadcastScheduleEngine : IBroadcastScheduleEngine
                 }
 
                 var startsAtLocal = targetDate.AddSeconds(slot.StartSecondOfDay);
-                var startsAtUtc = ConvertLocalToUtcOffset(startsAtLocal, tz);
+                var startsAtUtc = ConvertLocalToUtcOffset(startsAtLocal, tz, preferredOffset);
                 var startsInSeconds = (int)Math.Max(0, (startsAtUtc - utcNowTruncated).TotalSeconds);
 
                 return new UpcomingProgram(
@@ -349,13 +355,25 @@ public sealed class BroadcastScheduleEngine : IBroadcastScheduleEngine
         return TimeZoneInfo.Utc;
     }
 
-    private static DateTimeOffset ConvertLocalToUtcOffset(DateTime localTime, TimeZoneInfo tz)
+    private static DateTimeOffset ConvertLocalToUtcOffset(
+        DateTime localTime,
+        TimeZoneInfo tz,
+        TimeSpan? preferredOffset = null)
     {
         var unspecified = DateTime.SpecifyKind(localTime, DateTimeKind.Unspecified);
         while (tz.IsInvalidTime(unspecified))
         {
             // Advance past DST spring-forward gap so wall-clock conversion never throws.
             unspecified = unspecified.AddMinutes(1);
+        }
+
+        if (preferredOffset.HasValue && tz.IsAmbiguousTime(unspecified))
+        {
+            var offsets = tz.GetAmbiguousTimeOffsets(unspecified);
+            if (offsets.Contains(preferredOffset.Value))
+            {
+                return new DateTimeOffset(unspecified, preferredOffset.Value).ToUniversalTime();
+            }
         }
 
         var utcDateTime = TimeZoneInfo.ConvertTimeToUtc(unspecified, tz);

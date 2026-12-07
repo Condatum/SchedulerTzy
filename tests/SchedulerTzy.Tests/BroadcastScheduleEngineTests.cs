@@ -474,4 +474,38 @@ public class BroadcastScheduleEngineTests
         Assert.False(tuner.IsGuideVisible);
         Assert.Equal(6, notifications);
     }
+
+    [Fact]
+    public void GetBroadcastState_DstSpringForward_PreservesExactSlotDurationInUtc()
+    {
+        var channel = CreateChannel(timeZoneId: "America/New_York");
+        var video = CreateVideo("dst_sf", "Spring Forward Show", 3600);
+        // 01:30 local on 2026-03-08 (US spring-forward day, 02:00 jumps to 03:00).
+        var slot = CreateSlot(channel.Id, video, startSecondOfDay: 5_400, durationSeconds: 3600, daysMask: DaysOfWeekMask.Sunday);
+        // 01:45 EST = 06:45 UTC
+        var utcNow = new DateTimeOffset(2026, 3, 8, 6, 45, 0, TimeSpan.Zero);
+
+        var state = _engine.GetBroadcastState(channel, [slot], utcNow);
+
+        Assert.True(state.IsOnAir);
+        Assert.NotNull(state.NowPlaying);
+        Assert.Equal(TimeSpan.FromSeconds(3600), state.NowPlaying.SlotEndUtc - state.NowPlaying.SlotStartUtc);
+    }
+
+    [Fact]
+    public void GetBroadcastState_DstFallBackAmbiguousHour_DisambiguatesUpNextUsingCurrentOffset()
+    {
+        var channel = CreateChannel(timeZoneId: "America/New_York");
+        var video = CreateVideo("dst_fb", "Fall Back Show", 600);
+        // 01:30 local on 2026-11-01 (US fall-back day, 01:00-02:00 occurs twice: EDT -04:00 then EST -05:00).
+        var slot = CreateSlot(channel.Id, video, startSecondOfDay: 5_400, durationSeconds: 600, daysMask: DaysOfWeekMask.Sunday);
+        // 01:15 EDT (first occurrence) = 05:15 UTC; 01:30 EDT should be 15 minutes (900s) away, not 75 minutes (4500s).
+        var utcNow = new DateTimeOffset(2026, 11, 1, 5, 15, 0, TimeSpan.Zero);
+
+        var state = _engine.GetBroadcastState(channel, [slot], utcNow);
+
+        Assert.False(state.IsOnAir);
+        Assert.NotNull(state.UpNext);
+        Assert.Equal(900, state.UpNext.StartsInSeconds);
+    }
 }
